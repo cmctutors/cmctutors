@@ -1,7 +1,7 @@
 import { ApplicationStatus, Gender, GenderPreference, Language } from '../types';
 
 export const CMC_COLLEGE_NAME = 'Chittagong Medical College' as const;
-export const ADMIN_EMAILS = ['dontofahim@gmail.com', 'fahiim.shahriiar@gmail.com'] as const;
+export const ADMIN_EMAILS = ['fahiim.shahriiar@gmail.com'] as const;
 export const COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 export interface MinimalApplication {
@@ -104,16 +104,25 @@ export function maskPhoneUntilAccepted(phone: string, accepted: boolean): string
   return '•••••••••••';
 }
 
+export function detectMultiClick(
+  previousTimestamps: number[],
+  nowMs: number,
+  requiredClicks = 5,
+  windowMs = 2500
+): { triggered: boolean; timestamps: number[] } {
+  const recent = [...previousTimestamps, nowMs].filter((t) => nowMs - t <= windowMs);
+  if (recent.length >= requiredClicks) {
+    return { triggered: true, timestamps: [] };
+  }
+  return { triggered: false, timestamps: recent };
+}
+
 export function detectTripleClick(
   previousTimestamps: number[],
   nowMs: number,
   windowMs = 1500
 ): { triggered: boolean; timestamps: number[] } {
-  const recent = [...previousTimestamps, nowMs].filter((t) => nowMs - t <= windowMs);
-  if (recent.length >= 3) {
-    return { triggered: true, timestamps: [] };
-  }
-  return { triggered: false, timestamps: recent };
+  return detectMultiClick(previousTimestamps, nowMs, 3, windowMs);
 }
 
 export function isAuthorizedAdminEmail(

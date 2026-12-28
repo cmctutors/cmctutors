@@ -221,7 +221,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
       <>
 
       {/* Segmented Tabs */}
-      <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl glass-subtle">
+      <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl glass-subtle max-w-full">
         <button
           type="button"
           onClick={() => setTab('post')}
@@ -298,7 +298,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                 placeholder={t.guardianDash.jobTitlePh}
                 className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
-              {errors.title && <p className="text-xs text-red-600 dark:text-red-400">{errors.title}</p>}
+              {errors.title && <p className="text-xs text-red-700">{errors.title}</p>}
             </div>
 
             <div className="space-y-1.5">
@@ -377,7 +377,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                 className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
               />
               {errors.daysPerWeek && (
-                <p className="text-xs text-red-600 dark:text-red-400">{errors.daysPerWeek}</p>
+                <p className="text-xs text-red-700">{errors.daysPerWeek}</p>
               )}
             </div>
 
@@ -407,7 +407,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                 onChange={(e) => setSalary(Number(e.target.value))}
                 className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
               />
-              {errors.salary && <p className="text-xs text-red-600 dark:text-red-400">{errors.salary}</p>}
+              {errors.salary && <p className="text-xs text-red-700">{errors.salary}</p>}
             </div>
 
             <div className="space-y-1.5">
@@ -440,7 +440,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                 className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
               {errors.guardianPhone && (
-                <p className="text-xs text-red-600 dark:text-red-400">{errors.guardianPhone}</p>
+                <p className="text-xs text-red-700">{errors.guardianPhone}</p>
               )}
             </div>
 
@@ -470,10 +470,10 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                     key={subj}
                     type="button"
                     onClick={() => toggleSubject(subj)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                    className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
                       active
-                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                        : 'glass-subtle text-[var(--text-secondary)] border-[var(--border-glass)] hover:border-[var(--accent)]'
+                        ? 'btn-glass-primary'
+                        : 'btn-glass-3d text-[var(--text-secondary)]'
                     }`}
                   >
                     {subj}
@@ -481,7 +481,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                 );
               })}
             </div>
-            {errors.subjects && <p className="text-xs text-red-600 dark:text-red-400">{errors.subjects}</p>}
+            {errors.subjects && <p className="text-xs text-red-700">{errors.subjects}</p>}
           </div>
 
           <div className="space-y-1.5">
@@ -498,7 +498,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
           </div>
 
           {errors.submit && (
-            <p className="text-xs text-red-600 dark:text-red-400">{errors.submit}</p>
+            <p className="text-xs text-red-700">{errors.submit}</p>
           )}
 
           <button
@@ -556,7 +556,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => onDeleteTuition(job.id, job.guardianPhoneKey)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium text-red-700 dark:text-red-300 glass-subtle hover:bg-red-500/10 cursor-pointer self-start sm:self-center"
+                    className="btn-glass-danger min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer self-start sm:self-center"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{t.admin.delete}</span>
@@ -646,8 +646,8 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                       <div
                         className={`rounded-xl px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
                           contactExpired
-                            ? 'bg-red-500/10 text-red-700 dark:text-red-300'
-                            : 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                            ? 'bg-red-500/10 text-red-800'
+                            : 'bg-amber-500/10 text-amber-900'
                         }`}
                       >
                         <span className="inline-flex items-center gap-1.5 font-medium">
@@ -672,7 +672,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                                 setActionBusyId(null);
                               }
                             }}
-                            className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-[var(--accent)] text-white cursor-pointer disabled:opacity-60"
+                            className="btn-glass-primary px-3.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer disabled:opacity-60"
                           >
                             {bn ? 'যোগাযোগ করেছি' : 'Mark Contacted'}
                           </button>
@@ -729,7 +729,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                             type="button"
                             disabled={actionBusyId === app.id}
                             onClick={() => handleDecision(app, 'declined')}
-                            className="btn-glass-danger inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-red-700 dark:text-red-300 disabled:opacity-60 cursor-pointer"
+                            className="btn-glass-danger inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60 cursor-pointer"
                           >
                             <X className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>{t.guardianDash.declineBtn}</span>
@@ -963,7 +963,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                   type="button"
                   disabled={actionBusyId === profileApp.id}
                   onClick={() => handleDecision(profileApp, 'declined')}
-                  className="btn-glass-danger flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-2xl text-sm font-semibold text-red-700 dark:text-red-300 disabled:opacity-60 cursor-pointer"
+                  className="btn-glass-danger flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                   <span>{t.guardianDash.declineBtn}</span>

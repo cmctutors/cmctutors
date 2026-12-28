@@ -1,5 +1,4 @@
 export type Language = 'bn' | 'en';
-export type ThemeMode = 'light' | 'dark';
 export type UserRole = 'tutor' | 'guardian';
 export type Gender = 'male' | 'female';
 export type GenderPreference = 'any' | 'male' | 'female';
@@ -12,8 +11,7 @@ export type AppView =
   | 'tuitions'
   | 'guardian'
   | 'tutor'
-  | 'admin'
-  | 'deploy';
+  | 'admin';
 
 export interface TutorSession {
   uid: string;

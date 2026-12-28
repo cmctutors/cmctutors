@@ -60,8 +60,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     if (open) {
       setRole(defaultRole);
       setLocalError(null);
+    } else {
+      setPin('');
+      setConfirmPin('');
+      setLocalError(null);
     }
   }, [open, defaultRole]);
+
+  const handleClose = () => {
+    setPin('');
+    setConfirmPin('');
+    setLocalError(null);
+    onClose();
+  };
 
   if (!open) return null;
 
@@ -134,7 +145,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       <div className="glass-panel-strong w-full max-w-md rounded-3xl p-5 sm:p-7 space-y-4 relative max-h-[92dvh] overflow-y-auto overscroll-contain">
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleClose}
           aria-label="Close sign in dialog"
           className="btn-glass-3d absolute top-4 right-4 w-9 h-9 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
         >
@@ -389,7 +400,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           )}
 
           {displayError && (
-            <p className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded-xl px-3.5 py-2.5">
+            <p className="text-xs text-red-800 bg-red-50/80 border border-red-300/70 rounded-xl px-3.5 py-2.5">
               {displayError}
             </p>
           )}

@@ -112,22 +112,22 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
       {cooldown.locked && (
         <div
           role="status"
-          className="glass-panel-strong rounded-2xl p-5 border-amber-500/40 bg-amber-50/70 dark:bg-amber-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          className="glass-panel-strong rounded-2xl p-5 border-amber-500/35 bg-amber-100/45 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
         >
           <div className="flex items-start gap-3">
-            <Clock className="w-5 h-5 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+            <Clock className="w-5 h-5 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
             <div className="space-y-0.5">
-              <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
+              <p className="text-sm font-semibold text-amber-950">
                 {t.tuitionBoard.cooldownTitle}
               </p>
-              <p className="text-xs text-amber-800 dark:text-amber-300/90">
+              <p className="text-xs text-amber-900">
                 {t.tuitionBoard.cooldownDeclineNote}
               </p>
             </div>
           </div>
           <div className="text-left sm:text-right shrink-0">
-            <p className="text-xs text-amber-800 dark:text-amber-300">{t.tuitionBoard.cooldownDesc}</p>
-            <p className="font-mono-nums text-2xl font-bold text-amber-950 dark:text-amber-100">
+            <p className="text-xs text-amber-900">{t.tuitionBoard.cooldownDesc}</p>
+            <p className="font-mono-nums text-2xl font-bold text-amber-950">
               {formatRemainingTime(cooldown.remainingMs)}
             </p>
           </div>
@@ -230,7 +230,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                 setSubject('');
                 setGenderPref('all');
               }}
-              className="px-4 py-2 rounded-xl text-sm font-semibold glass-subtle text-[var(--accent)] cursor-pointer"
+              className="btn-glass-3d min-h-[42px] px-5 py-2 rounded-xl text-sm font-semibold text-[var(--accent)] cursor-pointer"
             >
               {t.tuitionBoard.resetFilters}
             </button>
@@ -252,7 +252,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                       {job.area} · {job.studentClass} · {job.curriculum}
                     </p>
                     {job.status === 'matched' && (
-                      <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
+                      <span className="text-[11px] font-semibold text-amber-800 shrink-0">
                         {bn ? 'পুনরায় উন্মুক্ত' : 'Re-opened'}
                       </span>
                     )}
@@ -316,7 +316,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
               type="button"
               onClick={() => setSelectedTuition(null)}
               aria-label="Close application modal"
-              className="absolute top-4 right-4 w-9 h-9 rounded-xl glass-subtle flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+              className="btn-glass-3d absolute top-4 right-4 w-10 h-10 rounded-xl flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -339,7 +339,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                     setSelectedTuition(null);
                     onGoTutorProfile();
                   }}
-                  className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] cursor-pointer"
+                  className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-semibold cursor-pointer"
                 >
                   {t.tuitionBoard.goProfile}
                 </button>
@@ -367,7 +367,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                 </div>
 
                 {applyError && (
-                  <p className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 rounded-xl px-3 py-2">
+                  <p className="text-xs text-red-800 bg-red-50/80 border border-red-300/60 rounded-xl px-3 py-2">
                     {applyError}
                   </p>
                 )}
@@ -376,7 +376,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                   type="button"
                   disabled={submitting}
                   onClick={handleConfirmApply}
-                  className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 cursor-pointer"
+                  className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
                 >
                   {submitting ? '...' : t.tuitionBoard.confirmApply}
                 </button>

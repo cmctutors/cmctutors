@@ -5,6 +5,7 @@ import {
   buildApplicationShareUrl,
   buildTuitionShareUrl,
   computeCooldownState,
+  detectMultiClick,
   detectTripleClick,
   formatRemainingTime,
   getVisibleTuitionsForTutor,
@@ -87,13 +88,31 @@ test('detects triple click on copyright mark within window', () => {
   assert.equal(slow.timestamps.length, 1);
 });
 
+test('detects 5 rapid clicks on copyright mark within window', () => {
+  let state = detectMultiClick([], 1000);
+  assert.equal(state.triggered, false);
+  state = detectMultiClick(state.timestamps, 1300);
+  assert.equal(state.triggered, false);
+  state = detectMultiClick(state.timestamps, 1600);
+  assert.equal(state.triggered, false);
+  state = detectMultiClick(state.timestamps, 1900);
+  assert.equal(state.triggered, false);
+  state = detectMultiClick(state.timestamps, 2200);
+  assert.equal(state.triggered, true);
+  assert.equal(state.timestamps.length, 0);
+
+  const expired = detectMultiClick([1000, 1200, 1400, 1600], 5000);
+  assert.equal(expired.triggered, false);
+  assert.equal(expired.timestamps.length, 1);
+});
+
 test('validates Bangladesh mobile numbers and admin email verification', () => {
   assert.equal(normalizeBdPhone('+880 1712-345678'), '01712345678');
   assert.equal(isValidBdPhone('01812345678'), true);
   assert.equal(isValidBdPhone('01112345678'), false);
-  assert.equal(isAuthorizedAdminEmail('dontofahim@gmail.com', false), false);
-  assert.equal(isAuthorizedAdminEmail('dontofahim@gmail.com', true), true);
+  assert.equal(isAuthorizedAdminEmail('fahiim.shahriiar@gmail.com', false), false);
   assert.equal(isAuthorizedAdminEmail('fahiim.shahriiar@gmail.com', true), true);
+  assert.equal(isAuthorizedAdminEmail('dontofahim@gmail.com', true), false);
   assert.equal(isAuthorizedAdminEmail('other@gmail.com', true), false);
 });
 

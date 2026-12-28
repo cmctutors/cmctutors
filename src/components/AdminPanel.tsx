@@ -267,7 +267,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onDeleteTutor(tutor.uid)}
-                    className="btn-glass-danger inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold text-red-700 dark:text-red-300 cursor-pointer"
+                    className="btn-glass-danger inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{t.admin.delete}</span>
@@ -295,7 +295,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <button
                 type="button"
                 onClick={() => onDeleteTuition(job.id, job.guardianPhoneKey)}
-                className="btn-glass-danger inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-red-700 dark:text-red-300 cursor-pointer self-start sm:self-auto"
+                className="btn-glass-danger inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer self-start sm:self-auto"
               >
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{t.admin.delete}</span>

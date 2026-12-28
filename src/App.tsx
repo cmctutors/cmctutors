@@ -8,7 +8,6 @@ import {
   GuardianSession,
   GuardianTuitionRecord,
   Language,
-  ThemeMode,
   TuitionApplication,
   TuitionPost,
   TutorDocument,
@@ -56,13 +55,14 @@ import { TuitionBoard } from './components/TuitionBoard';
 import { GuardianDashboard } from './components/GuardianDashboard';
 import { TutorDashboard } from './components/TutorDashboard';
 import { AdminPanel } from './components/AdminPanel';
-import { VercelGuideView } from './components/VercelGuideView';
 
 function MainApp() {
   const [enteredApp, setEnteredApp] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') return true;
+    if (params.get('autostart') === '1') {
+      return true;
+    }
     return (
       sessionStorage.getItem('omega_entered') === 'true' ||
       Boolean(sessionStorage.getItem('omega_tutor_session')) ||
@@ -81,10 +81,6 @@ function MainApp() {
   const [lang, setLang] = useState<Language>(() => {
     const saved = localStorage.getItem('omega_lang');
     return saved === 'en' ? 'en' : 'bn';
-  });
-  const [theme, setTheme] = useState<ThemeMode>(() => {
-    const saved = localStorage.getItem('omega_theme');
-    return saved === 'dark' ? 'dark' : 'light';
   });
 
   // Firebase Auth is reserved for Admin oversight only
@@ -152,9 +148,9 @@ function MainApp() {
   };
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    localStorage.setItem('omega_theme', theme);
-  }, [theme]);
+    document.documentElement.classList.remove('dark');
+    localStorage.removeItem('omega_theme');
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -479,7 +475,16 @@ function MainApp() {
 
   const handleAdminGoogleSignIn = async () => {
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (!isAuthorizedAdminEmail(cred.user.email, cred.user.emailVerified)) {
+        await signOut(auth);
+        showToast(
+          lang === 'bn'
+            ? 'এই Google অ্যাকাউন্টটি অ্যাডমিন হিসেবে অনুমোদিত নয়।'
+            : 'This Google account is not authorized as admin.'
+        );
+        return;
+      }
       showToast(lang === 'bn' ? 'অ্যাডমিন লগইন সফল।' : 'Admin sign-in successful.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Admin sign-in failed.');
@@ -665,7 +670,6 @@ function MainApp() {
     setEnteredApp(true);
     setView('admin');
     window.scrollTo(0, 0);
-    showToast(lang === 'bn' ? 'অ্যাডমিন প্যানেল।' : 'Admin panel opened.');
   };
 
   // Enforce mandatory login for dashboards & strict role isolation
@@ -702,8 +706,6 @@ function MainApp() {
         onNavigate={navigate}
         lang={lang}
         onSetLang={setLang}
-        theme={theme}
-        onToggleTheme={() => setTheme((m) => (m === 'dark' ? 'light' : 'dark'))}
         tutorSession={tutorSession}
         guardianSession={guardianSession}
         onOpenAuth={openAuthModal}
@@ -801,11 +803,9 @@ function MainApp() {
                 onPostTuition={handlePostTuition}
               />
             )}
-
-            {view === 'deploy' && <VercelGuideView lang={lang} onNavigate={navigate} />}
           </main>
 
-          <Footer lang={lang} onNavigate={navigate} onTriggerAdmin={handleTriggerAdmin} />
+          <Footer lang={lang} onTriggerAdmin={handleTriggerAdmin} />
         </>
       )}
 

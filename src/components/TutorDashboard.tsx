@@ -240,10 +240,10 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
       {cooldown.locked && (
         <div className="glass-panel rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-sm text-[var(--text-primary)]">
-            <Clock className="w-5 h-5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <Clock className="w-5 h-5 text-amber-700" aria-hidden="true" />
             <span>{t.tuitionBoard.cooldownTitle}</span>
           </div>
-          <span className="font-mono-nums text-xl font-bold text-amber-700 dark:text-amber-300">
+          <span className="font-mono-nums text-xl font-bold text-amber-800">
             {formatRemainingTime(cooldown.remainingMs)}
           </span>
         </div>
@@ -260,9 +260,9 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
         <button
           type="button"
           onClick={() => setTab('profile')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+          className={`min-h-[40px] px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap cursor-pointer ${
             tab === 'profile'
-              ? 'bg-[var(--accent)] text-white'
+              ? 'btn-glass-primary'
               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
@@ -271,9 +271,9 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
         <button
           type="button"
           onClick={() => setTab('apps')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+          className={`min-h-[40px] px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap cursor-pointer ${
             tab === 'apps'
-              ? 'bg-[var(--accent)] text-white'
+              ? 'btn-glass-primary'
               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
@@ -320,7 +320,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                     <img src={av.url} alt={av.labelEn} className="w-full h-full object-cover object-top" />
                   </button>
                 ))}
-                <label className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold glass-subtle text-[var(--text-primary)] hover:bg-[var(--accent-soft)] cursor-pointer">
+                <label className="btn-glass-3d min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
                   <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{compressingKey === 'avatar' ? '...' : t.tutorDash.uploadAvatar}</span>
                   <input
@@ -351,7 +351,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   onChange={(e) => setName(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
                 />
-                {errors.name && <p className="text-xs text-red-600 dark:text-red-400">{errors.name}</p>}
+                {errors.name && <p className="text-xs text-red-700">{errors.name}</p>}
               </div>
 
               <div className="space-y-1.5">
@@ -366,7 +366,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   placeholder="017XXXXXXXX"
                   className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
                 />
-                {errors.phone && <p className="text-xs text-red-600 dark:text-red-400">{errors.phone}</p>}
+                {errors.phone && <p className="text-xs text-red-700">{errors.phone}</p>}
               </div>
 
               <div className="space-y-1.5">
@@ -433,7 +433,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
                 />
                 {errors.birthYear && (
-                  <p className="text-xs text-red-600 dark:text-red-400">{errors.birthYear}</p>
+                  <p className="text-xs text-red-700">{errors.birthYear}</p>
                 )}
               </div>
 
@@ -480,10 +480,10 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                       key={subj}
                       type="button"
                       onClick={() => toggleItem(subjects, subj, setSubjects, 12)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
+                      className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
                         active
-                          ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                          : 'glass-subtle text-[var(--text-secondary)] border-[var(--border-glass)]'
+                          ? 'btn-glass-primary'
+                          : 'btn-glass-3d text-[var(--text-secondary)]'
                       }`}
                     >
                       {subj}
@@ -491,7 +491,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   );
                 })}
               </div>
-              {errors.subjects && <p className="text-xs text-red-600 dark:text-red-400">{errors.subjects}</p>}
+              {errors.subjects && <p className="text-xs text-red-700">{errors.subjects}</p>}
             </div>
 
             <div className="space-y-2">
@@ -506,10 +506,10 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                       key={a}
                       type="button"
                       onClick={() => toggleItem(preferredAreas, a, setPreferredAreas, 10)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
+                      className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
                         active
-                          ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                          : 'glass-subtle text-[var(--text-secondary)] border-[var(--border-glass)]'
+                          ? 'btn-glass-primary'
+                          : 'btn-glass-3d text-[var(--text-secondary)]'
                       }`}
                     >
                       {a}
@@ -531,7 +531,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                 className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
               />
               {errors.experience && (
-                <p className="text-xs text-red-600 dark:text-red-400">{errors.experience}</p>
+                <p className="text-xs text-red-700">{errors.experience}</p>
               )}
             </div>
 
@@ -574,7 +574,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                     </p>
                   </div>
                 )}
-                <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold glass-panel text-[var(--text-primary)] cursor-pointer hover:bg-[var(--accent-soft)]">
+                <label className="btn-glass-3d min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
                   <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{compressingKey === 'studentId' ? '...' : t.tutorDash.uploadBtn}</span>
                   <input
@@ -585,7 +585,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   />
                 </label>
                 {errors.studentIdImage && (
-                  <p className="text-xs text-red-600 dark:text-red-400">{errors.studentIdImage}</p>
+                  <p className="text-xs text-red-700">{errors.studentIdImage}</p>
                 )}
               </div>
 
@@ -605,7 +605,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                     </p>
                   </div>
                 )}
-                <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold glass-panel text-[var(--text-primary)] cursor-pointer hover:bg-[var(--accent-soft)]">
+                <label className="btn-glass-3d min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
                   <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{compressingKey === 'nid' ? '...' : t.tutorDash.uploadBtn}</span>
                   <input
@@ -616,13 +616,13 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   />
                 </label>
                 {errors.nidImage && (
-                  <p className="text-xs text-red-600 dark:text-red-400">{errors.nidImage}</p>
+                  <p className="text-xs text-red-700">{errors.nidImage}</p>
                 )}
               </div>
             </div>
           </div>
 
-          {errors.submit && <p className="text-xs text-red-600 dark:text-red-400">{errors.submit}</p>}
+          {errors.submit && <p className="text-xs text-red-700">{errors.submit}</p>}
 
           <button
             type="submit"
@@ -688,8 +688,8 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                     <div
                       className={`rounded-xl px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
                         contactExpired
-                          ? 'bg-red-500/10 text-red-700 dark:text-red-300'
-                          : 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                          ? 'bg-red-500/10 text-red-800'
+                          : 'bg-amber-500/10 text-amber-900'
                       }`}
                     >
                       <span className="inline-flex items-center gap-1.5 font-medium">
@@ -706,7 +706,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                         <button
                           type="button"
                           onClick={() => void onConfirmContact(app)}
-                          className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-[var(--accent)] text-white cursor-pointer"
+                          className="btn-glass-primary px-3.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer"
                         >
                           {bn ? 'যোগাযোগ করেছি' : 'Mark Contacted'}
                         </button>

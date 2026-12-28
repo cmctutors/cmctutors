@@ -2,8 +2,8 @@ import { Language } from '../types';
 
 export const copy = {
   bn: {
-    brand: 'ওমেগা টিউশন মিডিয়া',
-    brandSub: 'সিএমসি টিউটরস',
+    brand: 'CMC Tutors',
+    brandSub: 'চট্টগ্রাম মেডিকেল কলেজ',
     collegeFixed: 'চট্টগ্রাম মেডিকেল কলেজ (CMC)',
     nav: {
       home: 'হোম',
@@ -16,13 +16,11 @@ export const copy = {
       signOut: 'লগআউট',
     },
     modes: {
-      dark: 'ডার্ক',
-      light: 'লাইট',
       bn: 'BN',
       en: 'EN',
     },
     gateway: {
-      kicker: 'ওমেগা · সিএমসি',
+      kicker: 'সিএমসি টিউটরস',
       title: 'আপনি কে?',
       subtitle: 'টিউটর বা গার্ডিয়ান বেছে নিন।',
       tutorTitle: 'সিএমসি টিউটর',
@@ -103,7 +101,7 @@ export const copy = {
       salaryLabel: 'সম্মানী',
     },
     auth: {
-      title: 'ওমেগা টিউশন মিডিয়া',
+      title: 'CMC Tutors',
       subtitle: 'মোবাইল ও পিনে লগইন।',
       roleTutor: 'টিউটর',
       roleTutorDesc: 'টিউশন খুঁজুন।',
@@ -198,19 +196,14 @@ export const copy = {
       noPending: 'কোনো টিউটর নেই।',
       noUsers: 'কোনো ইউজার নেই।',
     },
-    deploy: {
-      title: 'Vercel ডিপ্লয় গাইড',
-      subtitle: '৪ ধাপে লাইভ করুন।',
-    },
     footer: {
-      rights: 'ওমেগা টিউশন মিডিয়া।',
-      deployGuide: 'ডিপ্লয় গাইড',
+      rights: 'CMC Tutors। সর্বস্বত্ব সংরক্ষিত।',
       cmcNote: 'CMC',
     },
   },
   en: {
-    brand: 'Omega Tuition Media',
-    brandSub: 'CMC Tutors',
+    brand: 'CMC Tutors',
+    brandSub: 'Chittagong Medical College',
     collegeFixed: 'Chittagong Medical College (CMC)',
     nav: {
       home: 'Home',
@@ -223,13 +216,11 @@ export const copy = {
       signOut: 'Sign Out',
     },
     modes: {
-      dark: 'Dark',
-      light: 'Light',
       bn: 'BN',
       en: 'EN',
     },
     gateway: {
-      kicker: 'Omega · CMC',
+      kicker: 'CMC Tutors',
       title: 'Continue as',
       subtitle: 'Pick your role to start.',
       tutorTitle: 'CMC Tutor',
@@ -310,7 +301,7 @@ export const copy = {
       salaryLabel: 'Salary',
     },
     auth: {
-      title: 'Omega Tuition Media',
+      title: 'CMC Tutors',
       subtitle: 'Mobile & PIN login.',
       roleTutor: 'Tutor',
       roleTutorDesc: 'Find tuitions.',
@@ -405,13 +396,8 @@ export const copy = {
       noPending: 'No tutors.',
       noUsers: 'No users.',
     },
-    deploy: {
-      title: 'Vercel Deploy Guide',
-      subtitle: '4 steps to go live.',
-    },
     footer: {
-      rights: 'Omega Tuition Media.',
-      deployGuide: 'Deploy Guide',
+      rights: 'CMC Tutors. All rights reserved.',
       cmcNote: 'CMC',
     },
   },
