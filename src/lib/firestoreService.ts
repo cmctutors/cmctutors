@@ -27,6 +27,7 @@ import {
   TutorDocument,
   TutorProfile,
   TutorSession,
+  UserRole,
   VerificationStatus,
 } from '../types';
 import {
@@ -43,7 +44,7 @@ import {
   isValidBdPhone,
   normalizeBdPhone,
 } from '../utils/rules';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 function toMillis(val: unknown): number {
   if (typeof val === 'number') return val;
@@ -274,6 +275,94 @@ export async function loginGuardianWithPhonePin(
       throw error;
     }
     handleFirestoreError(error, OperationType.GET, `guardian_auth/${phoneKey}`);
+  }
+}
+
+export async function checkAccountExistsByPhone(
+  role: UserRole,
+  phone: string
+): Promise<boolean> {
+  const normalizedPhone = normalizeBdPhone(phone);
+  if (!isValidBdPhone(normalizedPhone)) {
+    throw new Error('INVALID_PHONE');
+  }
+  const prefix = role === 'tutor' ? 't' : 'g';
+  const collectionName = role === 'tutor' ? 'tutor_auth' : 'guardian_auth';
+  const phoneKey = await computePhoneKey(normalizedPhone, prefix);
+  try {
+    const snap = await getDoc(doc(db, collectionName, phoneKey));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `${collectionName}/${phoneKey}`);
+  }
+}
+
+export async function resetPinWithVerifiedPhone(params: {
+  role: UserRole;
+  phone: string;
+  newPin: string;
+}): Promise<{ tutorSession?: TutorSession; guardianSession?: GuardianSession }> {
+  const normalizedPhone = normalizeBdPhone(params.phone);
+  if (!isValidBdPhone(normalizedPhone)) {
+    throw new Error('INVALID_PHONE');
+  }
+  if (!isValidPin(params.newPin)) {
+    throw new Error('INVALID_PIN');
+  }
+  const expectedE164 = `+88${normalizedPhone}`;
+  if (!auth.currentUser || auth.currentUser.phoneNumber !== expectedE164) {
+    throw new Error('PHONE_NOT_VERIFIED');
+  }
+
+  const prefix = params.role === 'tutor' ? 't' : 'g';
+  const collectionName = params.role === 'tutor' ? 'tutor_auth' : 'guardian_auth';
+  const phoneKey = await computePhoneKey(normalizedPhone, prefix);
+  const authRef = doc(db, collectionName, phoneKey);
+
+  try {
+    const snap = await getDoc(authRef);
+    if (!snap.exists()) {
+      throw new Error('ACCOUNT_NOT_FOUND');
+    }
+    const salt = generateSalt();
+    const pinHash = await derivePinHash(normalizedPhone, params.newPin, salt);
+
+    await updateDoc(authRef, {
+      salt,
+      pinHash,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (params.role === 'tutor') {
+      const record = snap.data() as TutorAuthRecord;
+      return {
+        tutorSession: {
+          uid: record.tutorId,
+          phoneKey: record.phoneKey,
+          name: record.name,
+        },
+      };
+    }
+
+    const record = snap.data() as GuardianAuthRecord;
+    return {
+      guardianSession: {
+        phoneKey: record.phoneKey,
+        phone: normalizedPhone,
+        name: record.name,
+      },
+    };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'INVALID_PHONE' ||
+        error.message === 'INVALID_PIN' ||
+        error.message === 'PHONE_NOT_VERIFIED' ||
+        error.message === 'ACCOUNT_NOT_FOUND')
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `${collectionName}/${phoneKey}`);
   }
 }
 

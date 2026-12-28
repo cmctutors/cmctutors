@@ -24,21 +24,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const openCount = tuitions.filter((x) => x.status === 'open').length;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-8 space-y-14">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-8 space-y-10 sm:space-y-14">
       {/* Split Hero with Glass Surface */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-7 glass-panel-strong rounded-3xl p-7 sm:p-10 flex flex-col justify-between gap-8">
-          <div className="space-y-4">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-stretch">
+        <div className="lg:col-span-7 glass-panel-strong rounded-3xl p-5 sm:p-10 flex flex-col justify-between gap-6 sm:gap-8">
+          <div className="space-y-3 sm:space-y-4">
             <p className="text-sm font-medium text-[var(--accent)]">
               {t.hero.kicker}
             </p>
             <h1
-              className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-[1.15] text-[var(--text-primary)]"
+              className="font-display text-2xl sm:text-4xl lg:text-[2.75rem] font-bold leading-[1.3] text-[var(--text-primary)]"
               style={{ textWrap: 'balance' }}
             >
               {t.hero.title}
             </h1>
-            <p className="text-base sm:text-lg text-[var(--text-secondary)] max-w-xl">
+            <p className="text-sm sm:text-lg text-[var(--text-secondary)] max-w-xl leading-relaxed">
               {t.hero.subtitle}
             </p>
           </div>

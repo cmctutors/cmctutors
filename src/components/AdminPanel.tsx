@@ -16,7 +16,12 @@ import {
   STUDENT_CLASSES,
   SUBJECT_OPTIONS,
 } from '../data/seed';
-import { formatCurrencyBDT, normalizeBdPhone, validateTuitionPostInput } from '../utils/rules';
+import {
+  buildAutoTuitionTitle,
+  formatCurrencyBDT,
+  normalizeBdPhone,
+  validateTuitionPostInput,
+} from '../utils/rules';
 import { fetchTutorDocument } from '../lib/firestoreService';
 
 interface AdminPanelProps {
@@ -63,7 +68,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [inspectDoc, setInspectDoc] = useState<{ tutor: TutorProfile; doc: TutorDocument } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const [title, setTitle] = useState('');
   const [studentClass, setStudentClass] = useState(STUDENT_CLASSES[5]);
   const [curriculum, setCurriculum] = useState(CURRICULUMS[0]);
   const [subjects, setSubjects] = useState<string[]>(['Biology']);
@@ -100,7 +104,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setPostMsg(null);
     const validation = validateTuitionPostInput(
       {
-        title,
         studentClass,
         curriculum,
         subjects,
@@ -119,7 +122,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setBusy(true);
     try {
       await onPostTuition({
-        title,
+        title: buildAutoTuitionTitle(studentClass, subjects, area),
         studentClass,
         curriculum,
         subjects,
@@ -133,7 +136,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         guardianPhone: normalizeBdPhone(guardianPhone),
         fullAddress: addressHint,
       });
-      setTitle('');
       setAddressHint('');
       setNotes('');
       setPostMsg(t.guardianDash.postedSuccess);
@@ -311,21 +313,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             {t.admin.tabPostTuition}
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="sm:col-span-2 space-y-1.5">
-              <label htmlFor="adm-title" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.guardianDash.jobTitle} *
-              </label>
-              <input
-                id="adm-title"
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={t.guardianDash.jobTitlePh}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-              />
-              {formErrors.title && <p className="text-xs text-red-600">{formErrors.title}</p>}
-            </div>
-
             <div className="space-y-1.5">
               <label htmlFor="adm-class" className="text-sm font-medium text-[var(--text-primary)]">
                 {t.guardianDash.studentClass} *

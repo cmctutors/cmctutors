@@ -34,6 +34,11 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
+    function isPhoneVerified() {
+      return isSignedIn()
+        && request.auth.token.phone_number is string
+        && request.auth.token.phone_number.matches('^\\+8801[3-9][0-9]{8}$');
+    }
 
     // ---- Validation Blueprints ----
     function isValidTutorAuth(data) {
@@ -286,7 +291,19 @@ service cloud.firestore {
         && incoming().phoneKey == phoneKey
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update, delete: if isAdmin() && isTutorPhoneKey(phoneKey);
+      allow update: if isTutorPhoneKey(phoneKey) && (
+        isAdmin() || (
+          isPhoneVerified()
+          && isValidTutorAuth(incoming())
+          && incoming().phoneKey == existing().phoneKey
+          && incoming().tutorId == existing().tutorId
+          && incoming().name == existing().name
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['salt', 'pinHash', 'updatedAt'])
+        )
+      );
+      allow delete: if isAdmin() && isTutorPhoneKey(phoneKey);
     }
 
     // ---- Guardian Mobile+PIN Auth (Hashed PBKDF2, Non-enumerable) ----
@@ -298,7 +315,18 @@ service cloud.firestore {
         && incoming().phoneKey == phoneKey
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update, delete: if isAdmin() && isGuardianPhoneKey(phoneKey);
+      allow update: if isGuardianPhoneKey(phoneKey) && (
+        isAdmin() || (
+          isPhoneVerified()
+          && isValidGuardianAuth(incoming())
+          && incoming().phoneKey == existing().phoneKey
+          && incoming().name == existing().name
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['salt', 'pinHash', 'updatedAt'])
+        )
+      );
+      allow delete: if isAdmin() && isGuardianPhoneKey(phoneKey);
     }
 
     // ---- Tutors (No public directory listing; Admin list only) ----

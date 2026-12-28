@@ -40,7 +40,7 @@ export const EntryGateway: React.FC<EntryGatewayProps> = ({
               {t.gateway.kicker}
             </p>
             <h1
-              className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-[var(--text-primary)] leading-[1.15]"
+              className="font-display text-2xl sm:text-4xl lg:text-[2.75rem] font-bold text-[var(--text-primary)] leading-[1.3]"
               style={{ textWrap: 'balance' }}
             >
               {bn ? 'লগইন করুন' : 'Sign in to continue'}

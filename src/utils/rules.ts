@@ -201,7 +201,7 @@ export function validateTutorProfileInput(
 }
 
 export interface TuitionValidationInput {
-  title: string;
+  title?: string;
   studentClass: string;
   curriculum: string;
   subjects: string[];
@@ -211,6 +211,15 @@ export interface TuitionValidationInput {
   guardianPhone: string;
 }
 
+export function buildAutoTuitionTitle(
+  studentClass: string,
+  subjects: string[],
+  area: string
+): string {
+  const subj = subjects.slice(0, 2).join(', ') || 'Tuition';
+  return `${studentClass} — ${subj} (${area})`.trim().slice(0, 140);
+}
+
 export function validateTuitionPostInput(
   input: TuitionValidationInput,
   lang: Language
@@ -218,9 +227,6 @@ export function validateTuitionPostInput(
   const errors: Record<string, string> = {};
   const bn = lang === 'bn';
 
-  if (input.title.trim().length < 5) {
-    errors.title = bn ? 'টিউশনের সংক্ষিপ্ত শিরোনাম লিখুন।' : 'Enter a short tuition title.';
-  }
   if (!input.studentClass.trim()) {
     errors.studentClass = bn ? 'শ্রেণি নির্বাচন করুন।' : 'Select the student class.';
   }

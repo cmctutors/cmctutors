@@ -25,6 +25,7 @@ import {
   SUBJECT_OPTIONS,
 } from '../data/seed';
 import {
+  buildAutoTuitionTitle,
   formatCurrencyBDT,
   formatRemainingTime,
   isContactWindowExpired,
@@ -84,7 +85,6 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
   const [profileApp, setProfileApp] = useState<TuitionApplication | null>(null);
 
   // Post form state
-  const [title, setTitle] = useState('');
   const [studentClass, setStudentClass] = useState(STUDENT_CLASSES[5]);
   const [curriculum, setCurriculum] = useState(CURRICULUMS[0]);
   const [subjects, setSubjects] = useState<string[]>(['Biology']);
@@ -131,7 +131,6 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
 
     const validation = validateTuitionPostInput(
       {
-        title,
         studentClass,
         curriculum,
         subjects,
@@ -149,11 +148,12 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
     }
 
     const normalized = normalizeBdPhone(guardianPhone);
+    const autoTitle = buildAutoTuitionTitle(studentClass, subjects, area);
     setErrors({});
     setSubmitting(true);
     try {
       await onPostTuition({
-        title,
+        title: autoTitle,
         studentClass,
         curriculum,
         subjects,
@@ -167,7 +167,6 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
         guardianPhone: normalized,
         fullAddress,
       });
-      setTitle('');
       setAddressHint('');
       setFullAddress('');
       setNotes('');
@@ -286,21 +285,6 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="sm:col-span-2 space-y-1.5">
-              <label htmlFor="g-title" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.guardianDash.jobTitle} *
-              </label>
-              <input
-                id="g-title"
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={t.guardianDash.jobTitlePh}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-              />
-              {errors.title && <p className="text-xs text-red-700">{errors.title}</p>}
-            </div>
-
             <div className="space-y-1.5">
               <label htmlFor="g-class" className="text-sm font-medium text-[var(--text-primary)]">
                 {t.guardianDash.studentClass} *

@@ -16,7 +16,7 @@ function hexToBytes(hex: string): Uint8Array {
 }
 
 export function isValidPin(pin: string): boolean {
-  return /^\d{4,6}$/.test(pin.trim());
+  return /^\d{4}$/.test(pin.trim());
 }
 
 export function generateSalt(): string {

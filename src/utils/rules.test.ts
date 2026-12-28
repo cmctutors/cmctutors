@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   COOLDOWN_MS,
   buildApplicationShareUrl,
+  buildAutoTuitionTitle,
   buildTuitionShareUrl,
   computeCooldownState,
   detectMultiClick,
@@ -27,6 +28,7 @@ import {
   generateSalt,
   isValidPin,
 } from './cryptoAuth';
+import { findNearestChattogramArea } from './location';
 
 test('locks tutor for 24 hours immediately after applying', () => {
   const now = 1_000_000_000;
@@ -116,11 +118,11 @@ test('validates Bangladesh mobile numbers and admin email verification', () => {
   assert.equal(isAuthorizedAdminEmail('other@gmail.com', true), false);
 });
 
-test('validates tutor PIN and PBKDF2 hashing', async () => {
+test('validates 4-digit tutor PIN and PBKDF2 hashing', async () => {
   assert.equal(isValidPin('123'), false);
   assert.equal(isValidPin('1234'), true);
-  assert.equal(isValidPin('123456'), true);
-  assert.equal(isValidPin('1234567'), false);
+  assert.equal(isValidPin('12345'), false);
+  assert.equal(isValidPin('123456'), false);
   assert.equal(isValidPin('12ab'), false);
 
   const tKey = await computePhoneKey('01712345678', 't');
@@ -175,10 +177,9 @@ test('requires mandatory Student ID and NID proof on tutor profile', () => {
   assert.equal(valid.valid, true);
 });
 
-test('validates tuition post input boundaries', () => {
+test('validates tuition post input boundaries without manual title', () => {
   const invalid = validateTuitionPostInput(
     {
-      title: 'Hi',
       studentClass: '',
       curriculum: 'Bangla Version',
       subjects: [],
@@ -190,11 +191,15 @@ test('validates tuition post input boundaries', () => {
     'en'
   );
   assert.equal(invalid.valid, false);
-  assert.ok(invalid.errors.title);
+  assert.ok(invalid.errors.studentClass);
   assert.ok(invalid.errors.subjects);
   assert.ok(invalid.errors.daysPerWeek);
   assert.ok(invalid.errors.salary);
   assert.ok(invalid.errors.guardianPhone);
+  assert.equal(
+    buildAutoTuitionTitle('HSC 1st Year', ['Biology', 'Chemistry'], 'Panchlaish'),
+    'HSC 1st Year — Biology, Chemistry (Panchlaish)'
+  );
 });
 
 test('re-opens matched tuition after 24h when contact is not confirmed', () => {
@@ -291,6 +296,12 @@ test('builds and sanitizes shareable tuition and application deep links', () => 
       guardianPhoneKey: null,
     }
   );
+});
+
+test('matches GPS coordinates to nearest Chattogram area within radius', () => {
+  assert.equal(findNearestChattogramArea(22.3575, 91.8384), 'Chawkbazar');
+  assert.equal(findNearestChattogramArea(22.3591, 91.8214), 'GEC Circle');
+  assert.equal(findNearestChattogramArea(23.8103, 90.4125), null); // Dhaka far outside 20km
 });
 
 

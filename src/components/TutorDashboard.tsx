@@ -12,6 +12,7 @@ import { getCopy } from '../i18n/translations';
 import {
   CHATTOGRAM_AREAS,
   CMC_COURSES,
+  CMC_SESSIONS,
   CMC_YEARS,
   GENERATED_AVATARS,
   SUBJECT_OPTIONS,
@@ -77,7 +78,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
   const [name, setName] = useState(tutorProfile?.name ?? tutorSession?.name ?? '');
   const [phone, setPhone] = useState(tutorDoc?.phone ?? '');
   const [year, setYear] = useState(tutorProfile?.year ?? CMC_YEARS[2].value);
-  const [batch, setBatch] = useState(tutorProfile?.batch ?? 'CMC-63');
+  const [batch, setBatch] = useState(tutorProfile?.batch ?? '2023-24');
   const [course, setCourse] = useState(tutorProfile?.course ?? CMC_COURSES[0].value);
   const [gender, setGender] = useState<Gender>(tutorProfile?.gender ?? 'male');
   const [birthYear, setBirthYear] = useState<number>(tutorDoc?.birthYear ?? 2002);
@@ -409,14 +410,21 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                 <label htmlFor="t-batch" className="text-sm font-medium text-[var(--text-primary)]">
                   {t.tutorDash.batch}
                 </label>
-                <input
+                <select
                   id="t-batch"
-                  type="text"
                   value={batch}
                   onChange={(e) => setBatch(e.target.value)}
-                  placeholder="CMC-63"
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-                />
+                  className="filter-select w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)] cursor-pointer"
+                >
+                  {batch && !(CMC_SESSIONS as readonly string[]).includes(batch) && (
+                    <option value={batch}>{batch}</option>
+                  )}
+                  {CMC_SESSIONS.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="space-y-1.5">

@@ -45,6 +45,19 @@ export const CMC_COURSES = [
   { value: 'BDS', bn: 'BDS (ডেন্টাল)', en: 'BDS (Dental)' },
 ];
 
+export const CMC_SESSIONS = [
+  '2025-26',
+  '2024-25',
+  '2023-24',
+  '2022-23',
+  '2021-22',
+  '2020-21',
+  '2019-20',
+  '2018-19',
+  '2017-18',
+  '2016-17',
+] as const;
+
 export const SUBJECT_OPTIONS = [
   'Biology',
   'Physics',

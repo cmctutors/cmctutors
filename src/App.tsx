@@ -36,6 +36,7 @@ import {
   markGuardianNotificationsRead,
   registerGuardianWithPhonePin,
   registerTutorWithPhonePin,
+  resetPinWithVerifiedPhone,
   respondToApplication,
   saveTutorProfileAndDocs,
   shareTutorPhoneOnAcceptedApp,
@@ -45,6 +46,7 @@ import {
   updateTutorVerificationAdmin,
 } from './lib/firestoreService';
 import { computeCooldownState, isAuthorizedAdminEmail } from './utils/rules';
+import { DetectedLocation, requestBrowserLocation } from './utils/location';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EntryGateway } from './components/EntryGateway';
 import { Navbar } from './components/Navbar';
@@ -139,6 +141,16 @@ function MainApp() {
 
   const [toast, setToast] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [searchQuery, setSearchQuery] = useState('');
+  const [userLocation, setUserLocation] = useState<DetectedLocation | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = sessionStorage.getItem('cmc_user_location');
+      return raw ? (JSON.parse(raw) as DetectedLocation) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -150,6 +162,21 @@ function MainApp() {
   useEffect(() => {
     document.documentElement.classList.remove('dark');
     localStorage.removeItem('omega_theme');
+  }, []);
+
+  useEffect(() => {
+    if (sessionStorage.getItem('cmc_geo_prompted') === '1') return;
+    sessionStorage.setItem('cmc_geo_prompted', '1');
+    void requestBrowserLocation().then((loc) => {
+      if (loc) {
+        setUserLocation(loc);
+        try {
+          sessionStorage.setItem('cmc_user_location', JSON.stringify(loc));
+        } catch {
+          // Ignore storage quota issues
+        }
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -350,7 +377,7 @@ function MainApp() {
       return bn ? 'সঠিক মোবাইল নম্বর দিন।' : 'Enter a valid BD mobile number.';
     }
     if (code === 'INVALID_PIN') {
-      return bn ? '৪–৬ সংখ্যার পিন দিন।' : 'Enter a 4–6 digit PIN.';
+      return bn ? '৪ সংখ্যার পিন দিন।' : 'Enter a 4-digit PIN.';
     }
     return bn ? 'লগইন হয়নি। আবার চেষ্টা করুন।' : 'Authentication failed.';
   };
@@ -454,6 +481,32 @@ function MainApp() {
     } finally {
       setAuthLoading(false);
     }
+  };
+
+  const handleResetPin = async (role: UserRole, phone: string, newPin: string) => {
+    const result = await resetPinWithVerifiedPhone({ role, phone, newPin });
+    await signOut(auth).catch(() => undefined);
+
+    if (result.tutorSession) {
+      setGuardianSession(null);
+      sessionStorage.removeItem('omega_guardian_session');
+      setTutorSession(result.tutorSession);
+      sessionStorage.setItem('omega_tutor_session', JSON.stringify(result.tutorSession));
+      sessionStorage.setItem('omega_entered', 'true');
+      setEnteredApp(true);
+      setAuthModalOpen(false);
+      setView('tuitions');
+    } else if (result.guardianSession) {
+      setTutorSession(null);
+      sessionStorage.removeItem('omega_tutor_session');
+      setGuardianSession(result.guardianSession);
+      sessionStorage.setItem('omega_guardian_session', JSON.stringify(result.guardianSession));
+      sessionStorage.setItem('omega_entered', 'true');
+      setEnteredApp(true);
+      setAuthModalOpen(false);
+      setView('guardian');
+    }
+    showToast(lang === 'bn' ? 'নতুন পিন সেট হয়েছে।' : 'New PIN saved.');
   };
 
   const handleSignOut = () => {
@@ -708,6 +761,8 @@ function MainApp() {
         onSetLang={setLang}
         tutorSession={tutorSession}
         guardianSession={guardianSession}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
         onOpenAuth={openAuthModal}
         onSignOut={handleSignOut}
       />
@@ -747,6 +802,9 @@ function MainApp() {
                 nowMs={nowMs}
                 hasCompleteTutorProfile={hasCompleteTutorProfile}
                 isSignedIn={Boolean(tutorSession)}
+                searchQuery={searchQuery}
+                onClearSearch={() => setSearchQuery('')}
+                nearestArea={userLocation?.nearestArea ?? null}
                 onRequireAuth={() => openAuthModal('tutor')}
                 onGoTutorProfile={() => navigate('tutor')}
                 onSubmitApplication={handleSubmitApplication}
@@ -820,6 +878,7 @@ function MainApp() {
         onTutorRegister={handleTutorRegister}
         onGuardianLogin={handleGuardianLogin}
         onGuardianRegister={handleGuardianRegister}
+        onResetPin={handleResetPin}
       />
 
       {toast && (
