@@ -38,9 +38,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             >
               {t.hero.title}
             </h1>
-            <p className="text-sm sm:text-lg text-[var(--text-secondary)] max-w-xl leading-relaxed">
-              {t.hero.subtitle}
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -134,14 +131,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* Open Tuition Posts Preview */}
       <section className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
-              {t.sections.openTuitions}
-            </h2>
-            <p className="text-sm text-[var(--text-secondary)] max-w-2xl">
-              {t.sections.openTuitionsSub}
-            </p>
-          </div>
+          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
+            {t.sections.openTuitions}
+          </h2>
           <button
             type="button"
             onClick={() => onNavigate('tuitions')}

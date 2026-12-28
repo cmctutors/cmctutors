@@ -82,7 +82,7 @@ function MainApp() {
 
   const [lang, setLang] = useState<Language>(() => {
     const saved = localStorage.getItem('omega_lang');
-    return saved === 'en' ? 'en' : 'bn';
+    return saved === 'bn' ? 'bn' : 'en';
   });
 
   // Firebase Auth is reserved for Admin oversight only

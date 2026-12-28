@@ -35,7 +35,7 @@ export const EntryGateway: React.FC<EntryGatewayProps> = ({
     <div className="min-h-[calc(100dvh-3.5rem)] sm:min-h-[calc(100dvh-4rem)] flex flex-col justify-between">
       <main className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-12 flex-1 flex items-center">
         <div className="glass-panel-strong w-full rounded-3xl p-5 sm:p-10 space-y-6 sm:space-y-8">
-          <div className="text-center max-w-xl mx-auto space-y-2.5">
+          <div className="text-center max-w-xl mx-auto space-y-2">
             <p className="text-xs sm:text-sm font-semibold text-[var(--accent)]">
               {t.gateway.kicker}
             </p>
@@ -45,25 +45,17 @@ export const EntryGateway: React.FC<EntryGatewayProps> = ({
             >
               {bn ? 'লগইন করুন' : 'Sign in to continue'}
             </h1>
-            <p className="text-sm sm:text-base text-[var(--text-secondary)]">
-              {bn
-                ? 'ড্যাশবোর্ডের জন্য লগইন করুন অথবা সরাসরি টিউশন দেখুন।'
-                : 'Sign in for dashboards or browse open tuitions directly.'}
-            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5 items-stretch">
             <div className="glass-panel rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-5">
-              <div className="space-y-2.5">
-                <div className="w-11 h-11 rounded-2xl glass-subtle flex items-center justify-center text-[var(--accent)]">
+              <div className="flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-2xl glass-subtle flex items-center justify-center text-[var(--accent)] shrink-0">
                   <GraduationCap className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
                   {t.gateway.tutorTitle}
                 </h2>
-                <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                  {t.gateway.tutorDesc}
-                </p>
               </div>
               <button
                 type="button"
@@ -76,18 +68,13 @@ export const EntryGateway: React.FC<EntryGatewayProps> = ({
             </div>
 
             <div className="glass-panel rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-5">
-              <div className="space-y-2.5">
-                <div className="w-11 h-11 rounded-2xl glass-subtle flex items-center justify-center text-[var(--accent)]">
+              <div className="flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-2xl glass-subtle flex items-center justify-center text-[var(--accent)] shrink-0">
                   <Users className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
                   {bn ? 'গার্ডিয়ান / স্টুডেন্ট' : 'Guardian / Student'}
                 </h2>
-                <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                  {bn
-                    ? 'মোবাইল ও পিনে লগইন করে পোস্ট ও আবেদন দেখুন।'
-                    : 'Login with mobile & PIN to post & manage.'}
-                </p>
               </div>
               <button
                 type="button"

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Menu, Search, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { LogOut, Search, User, X } from 'lucide-react';
 import { AppView, GuardianSession, Language, TutorSession } from '../types';
 import { getCopy } from '../i18n/translations';
 
@@ -28,27 +28,19 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAuth,
   onSignOut,
 }) => {
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const t = getCopy(lang);
   const bn = lang === 'bn';
   const isLoggedIn = Boolean(tutorSession || guardianSession);
+  const profileView: AppView = guardianSession ? 'guardian' : 'tutor';
+  const isProfileActive = view === profileView;
 
-  const navItems: { id: AppView; label: string }[] = tutorSession
-    ? [
-        { id: 'tuitions', label: t.nav.tuitions },
-        { id: 'tutor', label: t.nav.tutor },
-      ]
-    : guardianSession
-    ? [
-        { id: 'tuitions', label: t.nav.tuitions },
-        { id: 'guardian', label: t.nav.guardian },
-      ]
-    : [{ id: 'tuitions', label: t.nav.tuitions }];
-
-  const handleNav = (id: AppView) => {
-    onNavigate(id);
-    setMobileOpen(false);
-  };
+  useEffect(() => {
+    if (searchOpen) {
+      inputRef.current?.focus();
+    }
+  }, [searchOpen]);
 
   const handleSearchInput = (value: string) => {
     onSearchChange(value);
@@ -57,83 +49,56 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
   };
 
+  const handleToggleSearch = () => {
+    setSearchOpen((prev) => !prev);
+  };
+
+  const handleCloseSearch = () => {
+    setSearchOpen(false);
+  };
+
   return (
     <header className="sticky top-0 z-40 glass-panel border-x-0 border-t-0">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={() => handleNav(tutorSession ? 'tuitions' : guardianSession ? 'guardian' : 'home')}
+          onClick={() => {
+            onNavigate(tutorSession ? 'tuitions' : guardianSession ? 'guardian' : 'home');
+            setSearchOpen(false);
+          }}
           className="font-display text-base sm:text-xl font-bold text-[var(--text-primary)] shrink-0 cursor-pointer whitespace-nowrap rounded-md"
         >
           {t.brand}
         </button>
 
-        {/* Search Bar inside Navigation Bar */}
-        <div className="relative flex-1 max-w-xs sm:max-w-sm min-w-0">
-          <label htmlFor="nav-tuition-search" className="sr-only">
-            {t.tuitionBoard.searchPlaceholder}
-          </label>
-          <Search
-            className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--text-muted)] absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <input
-            id="nav-tuition-search"
-            type="search"
-            value={searchQuery}
-            onChange={(e) => handleSearchInput(e.target.value)}
-            placeholder={bn ? 'খুঁজুন...' : 'Search...'}
-            className="w-full h-9 sm:h-10 pl-8 sm:pl-9 pr-7 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSearchChange('')}
-              aria-label={bn ? 'খোঁজা মুছুন' : 'Clear search'}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          )}
-        </div>
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Search Toggle Button */}
+          <button
+            type="button"
+            onClick={handleToggleSearch}
+            aria-label={searchOpen ? (bn ? 'সার্চ বন্ধ করুন' : 'Close search') : (bn ? 'খুঁজুন' : 'Search')}
+            aria-expanded={searchOpen}
+            className={`w-9 h-9 rounded-xl inline-flex items-center justify-center cursor-pointer shrink-0 ${
+              searchOpen || searchQuery.trim() ? 'btn-glass-primary' : 'btn-glass-3d'
+            }`}
+          >
+            {searchOpen ? (
+              <X className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Search className="w-4 h-4" aria-hidden="true" />
+            )}
+          </button>
 
-        <nav
-          aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-5 text-sm font-medium shrink-0"
-        >
-          {navItems.map((item) => {
-            const active = view === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNav(item.id)}
-                className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  active
-                    ? 'text-[var(--accent)] font-semibold'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {item.label}
-                {active && (
-                  <span className="absolute left-0 right-0 -bottom-0.5 h-0.5 rounded-full bg-[var(--accent)]" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="flex items-center gap-1.5 shrink-0">
           {/* BN / EN Toggle */}
           <div
-            className="hidden sm:inline-flex items-center p-0.5 rounded-xl glass-subtle"
+            className="inline-flex items-center p-0.5 rounded-xl glass-subtle shrink-0"
             role="group"
             aria-label="Language"
           >
             <button
               type="button"
               onClick={() => onSetLang('bn')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 lang === 'bn'
                   ? 'btn-glass-primary'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -144,7 +109,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => onSetLang('en')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 lang === 'en'
                   ? 'btn-glass-primary'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -155,98 +120,81 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {isLoggedIn ? (
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="hidden sm:inline-flex items-center justify-center px-3.5 py-2 rounded-xl text-xs font-semibold btn-glass-3d whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {t.nav.signOut}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onOpenAuth('tutor')}
-              className="hidden sm:inline-flex items-center justify-center px-4 py-2 rounded-xl text-xs font-semibold btn-glass-primary whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {bn ? 'লগইন' : 'Login'}
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setMobileOpen((prev) => !prev)}
-            aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            aria-expanded={mobileOpen}
-            className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-xl btn-glass-3d cursor-pointer shrink-0"
-          >
-            {mobileOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
-          </button>
-        </div>
-      </div>
-
-      {mobileOpen && (
-        <div className="md:hidden border-t border-[var(--border-glass)] px-4 py-3.5 space-y-2.5 glass-panel-strong">
-          {navItems.map((item) => {
-            const active = view === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNav(item.id)}
-                className={`w-full min-h-[42px] text-left px-4 py-2 rounded-xl text-sm font-medium cursor-pointer ${
-                  active ? 'btn-glass-primary font-semibold' : 'btn-glass-3d'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-glass)]">
-            <div className="inline-flex items-center p-0.5 rounded-xl glass-subtle" role="group" aria-label="Language">
+            <>
               <button
                 type="button"
-                onClick={() => onSetLang('bn')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                  lang === 'bn' ? 'btn-glass-primary' : 'text-[var(--text-secondary)]'
+                onClick={() => {
+                  onNavigate(profileView);
+                  setSearchOpen(false);
+                }}
+                aria-label={bn ? 'প্রোফাইল' : 'Profile'}
+                className={`h-9 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                  isProfileActive ? 'btn-glass-primary' : 'btn-glass-3d'
                 }`}
               >
-                BN
+                <User className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">{bn ? 'প্রোফাইল' : 'Profile'}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => onSetLang('en')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                  lang === 'en' ? 'btn-glass-primary' : 'text-[var(--text-secondary)]'
-                }`}
-              >
-                EN
-              </button>
-            </div>
 
-            {isLoggedIn ? (
               <button
                 type="button"
                 onClick={() => {
                   onSignOut();
-                  setMobileOpen(false);
+                  setSearchOpen(false);
                 }}
-                className="min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-semibold btn-glass-3d cursor-pointer"
+                aria-label={t.nav.signOut}
+                className="h-9 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 btn-glass-3d whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {t.nav.signOut}
+                <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">{t.nav.signOut}</span>
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenAuth('tutor');
-                  setMobileOpen(false);
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAuth('tutor');
+                setSearchOpen(false);
+              }}
+              className="h-9 px-3 sm:px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center btn-glass-primary whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {bn ? 'লগইন' : 'Login'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Expandable Search Bar Dropdown */}
+      {searchOpen && (
+        <div className="border-t border-[var(--border-glass)] px-3 sm:px-6 lg:px-8 py-2.5 glass-panel-strong">
+          <div className="max-w-7xl mx-auto relative flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <Search
+                className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                ref={inputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => handleSearchInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') handleCloseSearch();
                 }}
-                className="min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-semibold btn-glass-primary cursor-pointer"
-              >
-                {bn ? 'লগইন' : 'Login'}
-              </button>
-            )}
+                placeholder={t.tuitionBoard.searchPlaceholder}
+                className="w-full h-10 pl-9 pr-9 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => onSearchChange('')}
+                  aria-label={bn ? 'মুছুন' : 'Clear search'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
