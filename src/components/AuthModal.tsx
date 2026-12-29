@@ -117,7 +117,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [maskedSentEmail, setMaskedSentEmail] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
   const [pin, setPin] = useState('');
-  const [confirmPin, setConfirmPin] = useState('');
   const [otp, setOtp] = useState('');
   const [name, setName] = useState('');
   const [year, setYear] = useState(CMC_YEARS[2].value);
@@ -162,7 +161,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setVerifiedVia('email');
       setForgotStep('new_pin');
       setPin('');
-      setConfirmPin('');
       setLocalError(null);
     } else if (emailResetState.stage === 'needs_info') {
       setForgotStep('email_confirm_info');
@@ -181,7 +179,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
     } else {
       setPin('');
-      setConfirmPin('');
       setOtp('');
       setMode('login');
       setForgotMethod('email');
@@ -200,7 +197,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPin('');
-        setConfirmPin('');
         setOtp('');
         setMode('login');
         setForgotMethod('email');
@@ -217,7 +213,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleClose = () => {
     setPin('');
-    setConfirmPin('');
     setOtp('');
     setMode('login');
     setForgotMethod('email');
@@ -233,7 +228,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setForgotMethod('email');
     setForgotStep('email');
     setPin('');
-    setConfirmPin('');
     setOtp('');
     setLocalError(null);
     clearRecaptcha();
@@ -362,11 +356,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-    if (pin !== confirmPin) {
-      setLocalError(bn ? 'পিন দুটি মেলেনি।' : 'PINs do not match.');
-      return;
-    }
-
     if (role === 'guardian') {
       await onGuardianRegister({ phone, pin, name, email: cleanEmail });
     } else {
@@ -385,7 +374,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
     }
     setPin('');
-    setConfirmPin('');
   };
 
   const sendVerificationEmailLink = async () => {
@@ -569,7 +557,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
       setVerifiedVia('phone');
       setPin('');
-      setConfirmPin('');
       setForgotStep('new_pin');
     } catch (err) {
       setLocalError(mapPhoneAuthError(err));
@@ -586,16 +573,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setLocalError(bn ? 'নতুন ৪ সংখ্যার পিন দিন।' : 'Enter a new 4-digit PIN.');
       return;
     }
-    if (pin !== confirmPin) {
-      setLocalError(bn ? 'পিন দুটি মেলেনি।' : 'PINs do not match.');
-      return;
-    }
 
     setResetBusy(true);
     try {
       await onResetPin(role, phone, pin);
       setPin('');
-      setConfirmPin('');
       setOtp('');
       setForgotMethod('email');
       setForgotStep('email');
@@ -749,7 +731,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 onClick={() => {
                   setMode('login');
                   setPin('');
-                  setConfirmPin('');
                   setLocalError(null);
                 }}
                 className={`min-h-[38px] py-1.5 rounded-lg text-xs sm:text-sm font-medium cursor-pointer transition-all ${
@@ -765,7 +746,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 onClick={() => {
                   setMode('register');
                   setPin('');
-                  setConfirmPin('');
                   setLocalError(null);
                 }}
                 className={`min-h-[38px] py-1.5 rounded-lg text-xs sm:text-sm font-medium cursor-pointer transition-all ${
@@ -854,7 +834,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         setForgotMethod('email');
                         setForgotStep('email');
                         setPin('');
-                        setConfirmPin('');
                         setOtp('');
                         setLocalError(null);
                       }}
@@ -884,28 +863,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
-              {mode === 'register' && (
-                <>
-                  <div className="space-y-1">
-                    <label htmlFor="auth-pin-confirm" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
-                      {bn ? 'পিন নিশ্চিত (৪ সংখ্যা) *' : 'Confirm PIN (4 digits) *'}
-                    </label>
-                    <input
-                      id="auth-pin-confirm"
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={4}
-                      pattern="\d{4}"
-                      autoComplete="new-password"
-                      value={confirmPin}
-                      onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                      placeholder="••••"
-                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums tracking-[0.25em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                    />
-                  </div>
-
-                  {role === 'tutor' && (
-                    <div className="grid grid-cols-2 gap-3">
+              {mode === 'register' && role === 'tutor' && (
+                <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1">
                         <label htmlFor="auth-year" className="text-xs font-medium text-[var(--text-primary)]">
                           {bn ? 'বর্ষ' : 'Year'}
@@ -974,9 +933,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           <option value="female">{bn ? 'মহিলা' : 'Female'}</option>
                         </select>
                       </div>
-                    </div>
-                  )}
-                </>
+                </div>
               )}
 
               {displayError && (
@@ -1297,24 +1254,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     autoComplete="new-password"
                     value={pin}
                     onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="••••"
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums tracking-[0.25em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="new-pin-confirm" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
-                    {bn ? 'পিন নিশ্চিত (৪ সংখ্যা) *' : 'Confirm New PIN (4 digits) *'}
-                  </label>
-                  <input
-                    id="new-pin-confirm"
-                    type="password"
-                    inputMode="numeric"
-                    maxLength={4}
-                    pattern="\d{4}"
-                    autoComplete="new-password"
-                    value={confirmPin}
-                    onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
                     placeholder="••••"
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums tracking-[0.25em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />

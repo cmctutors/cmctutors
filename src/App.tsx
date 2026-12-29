@@ -8,6 +8,7 @@ import {
   User,
 } from 'firebase/auth';
 import {
+  ApplicationStatus,
   AppView,
   Gender,
   GuardianNotification,
@@ -28,12 +29,19 @@ import {
 import { DEFAULT_SITE_CATALOG } from './data/seed';
 import { auth, googleProvider } from './lib/firebase';
 import {
+  adminUpdateApplication,
+  adminUpdateTuition,
+  adminUpdateTutor,
   checkEmailMatchesAccount,
   confirmApplicationContact,
   createTuitionPost,
+  deleteApplicationAdmin,
+  deleteTuitionCompletelyAdmin,
   deleteTuitionPost,
-  deleteTutorAdmin,
+  deleteTutorCompletelyAdmin,
   fetchAllApplicationsAdmin,
+  fetchAllGuardianTuitionsMapAdmin,
+  fetchAllTutorDocsAdmin,
   fetchAllTuitionsAdmin,
   fetchAllTutorsAdmin,
   fetchGuardianApplicationsByPhoneKey,
@@ -61,6 +69,7 @@ import {
   updateTuitionStatus,
   updateTutorCooldown,
   updateTutorVerificationAdmin,
+  wipeAllDataAdmin,
 } from './lib/firestoreService';
 import {
   computeCooldownState,
@@ -178,7 +187,9 @@ function MainApp() {
 
   // Admin state
   const [adminTutors, setAdminTutors] = useState<TutorProfile[]>([]);
+  const [adminTutorDocsMap, setAdminTutorDocsMap] = useState<Record<string, TutorDocument>>({});
   const [adminTuitions, setAdminTuitions] = useState<TuitionPost[]>([]);
+  const [adminGuardianTuitionsMap, setAdminGuardianTuitionsMap] = useState<Record<string, GuardianTuitionRecord>>({});
   const [adminApps, setAdminApps] = useState<TuitionApplication[]>([]);
 
   const [toast, setToast] = useState<string | null>(null);
@@ -489,13 +500,17 @@ function MainApp() {
   const loadAdminData = async () => {
     if (!isAdmin) return;
     try {
-      const [allTutors, allTuitions, allApps] = await Promise.all([
+      const [allTutors, allTutorDocs, allTuitions, allApps] = await Promise.all([
         fetchAllTutorsAdmin(),
+        fetchAllTutorDocsAdmin(),
         fetchAllTuitionsAdmin(),
         fetchAllApplicationsAdmin(),
       ]);
+      const gMap = await fetchAllGuardianTuitionsMapAdmin(allTuitions);
       setAdminTutors(allTutors);
+      setAdminTutorDocsMap(allTutorDocs);
       setAdminTuitions(allTuitions);
+      setAdminGuardianTuitionsMap(gMap);
       setAdminApps(allApps);
     } catch (err) {
       console.error('Admin fetch error:', err);
@@ -944,17 +959,71 @@ function MainApp() {
   };
 
   const handleDeleteTuition = async (tuitionId: string, gPhoneKey?: string) => {
-    await deleteTuitionPost(tuitionId, gPhoneKey);
-    setGuardianTuitions((prev) => prev.filter((x) => x.id !== tuitionId));
-    setAdminTuitions((prev) => prev.filter((x) => x.id !== tuitionId));
+    if (isAdmin && view === 'admin') {
+      await deleteTuitionCompletelyAdmin(tuitionId, gPhoneKey);
+      await loadAdminData();
+    } else {
+      await deleteTuitionPost(tuitionId, gPhoneKey);
+      setGuardianTuitions((prev) => prev.filter((x) => x.id !== tuitionId));
+      setAdminTuitions((prev) => prev.filter((x) => x.id !== tuitionId));
+    }
     void loadPublicTuitions();
-    showToast(lang === 'bn' ? 'টিউশন মুছে ফেলা হয়েছে।' : 'Tuition deleted.');
+    showToast(lang === 'bn' ? 'টিউশন সম্পূর্ণ মুছে ফেলা হয়েছে।' : 'Tuition deleted permanently.');
   };
 
   const handleDeleteTutor = async (tutorId: string) => {
-    await deleteTutorAdmin(tutorId);
-    setAdminTutors((prev) => prev.filter((x) => x.uid !== tutorId));
-    showToast(lang === 'bn' ? 'টিউটর মুছে ফেলা হয়েছে।' : 'Tutor deleted.');
+    await deleteTutorCompletelyAdmin(tutorId);
+    await loadAdminData();
+    void loadPublicTuitions();
+    showToast(lang === 'bn' ? 'টিউটর ও সকল তথ্য মুছে ফেলা হয়েছে।' : 'Tutor deleted completely.');
+  };
+
+  const handleAdminUpdateTutor = async (
+    tutorId: string,
+    tutorPatch: Parameters<typeof adminUpdateTutor>[1],
+    docPatch?: Parameters<typeof adminUpdateTutor>[2]
+  ) => {
+    await adminUpdateTutor(tutorId, tutorPatch, docPatch);
+    await loadAdminData();
+    showToast(lang === 'bn' ? 'টিউটর তথ্য আপডেট হয়েছে।' : 'Tutor updated.');
+  };
+
+  const handleAdminUpdateTuitionFull = async (
+    tuitionId: string,
+    guardianPhoneKey: string,
+    data: Parameters<typeof adminUpdateTuition>[2]
+  ) => {
+    await adminUpdateTuition(tuitionId, guardianPhoneKey, data);
+    await loadAdminData();
+    void loadPublicTuitions();
+    showToast(lang === 'bn' ? 'টিউশন তথ্য আপডেট হয়েছে।' : 'Tuition updated.');
+  };
+
+  const handleAdminUpdateApplication = async (
+    app: TuitionApplication,
+    patch: Parameters<typeof adminUpdateApplication>[1]
+  ) => {
+    await adminUpdateApplication(app, patch);
+    await loadAdminData();
+    void loadPublicTuitions();
+    showToast(lang === 'bn' ? 'লেনদেন স্ট্যাটাস আপডেট হয়েছে।' : 'Transaction updated.');
+  };
+
+  const handleAdminDeleteApplication = async (app: TuitionApplication) => {
+    await deleteApplicationAdmin(app);
+    await loadAdminData();
+    showToast(lang === 'bn' ? 'আবেদনটি মুছে ফেলা হয়েছে।' : 'Application deleted.');
+  };
+
+  const handleAdminWipeAllData = async () => {
+    const res = await wipeAllDataAdmin();
+    await loadAdminData();
+    void loadPublicTuitions();
+    showToast(
+      lang === 'bn'
+        ? `সব ডেটা মুছে ফেলা হয়েছে (${res.deletedDocs}টি রেকর্ড)।`
+        : `All data wiped (${res.deletedDocs} records).`
+    );
   };
 
   const handleSubmitApplication = async (tuition: TuitionPost, message: string) => {
@@ -1171,21 +1240,30 @@ function MainApp() {
             lang={lang}
             isAdmin={isAdmin}
             tutors={adminTutors}
+            tutorDocsMap={adminTutorDocsMap}
             tuitions={adminTuitions}
+            guardianTuitionsMap={adminGuardianTuitionsMap}
             applications={adminApps}
+            nowMs={nowMs}
             userLocation={userLocation}
             locating={locating}
             onRefreshLocation={() => refreshLocation(false)}
+            onRefreshAll={loadAdminData}
             adminAuthLoading={adminAuthLoading}
             adminAuthError={adminAuthError}
             onClearAdminAuthError={() => setAdminAuthError(null)}
             onAdminGoogleSignIn={handleAdminGoogleSignIn}
             onAdminSignOut={handleAdminSignOut}
             onVerifyTutor={handleVerifyTutor}
+            onUpdateTutor={handleAdminUpdateTutor}
             onDeleteTutor={handleDeleteTutor}
             onUpdateTuitionStatus={handleUpdateTuitionStatus}
+            onUpdateTuitionFull={handleAdminUpdateTuitionFull}
             onDeleteTuition={handleDeleteTuition}
             onPostTuition={handlePostTuition}
+            onUpdateApplication={handleAdminUpdateApplication}
+            onDeleteApplication={handleAdminDeleteApplication}
+            onWipeAllData={handleAdminWipeAllData}
             catalog={catalog}
             onSaveCatalog={async (nextCatalog) => {
               const saved = await saveSiteCatalog(nextCatalog);

@@ -52,81 +52,78 @@ export function ShareLinkBar({
     await handleCopy();
   };
 
+  const copyLabel = copied
+    ? lang === 'bn'
+      ? 'কপি হয়েছে'
+      : 'Copied'
+    : lang === 'bn'
+      ? 'লিংক কপি করুন'
+      : 'Copy link';
+  const shareLabel = lang === 'bn' ? 'শেয়ার করুন' : 'Share';
+
   if (compact) {
     return (
-      <div className="inline-flex flex-wrap items-center gap-1.5">
+      <div className="inline-flex items-center gap-1.5">
         <button
           type="button"
           onClick={handleCopy}
-          title={lang === 'bn' ? 'লিংক কপি করুন' : 'Copy link'}
-          className="btn-glass-3d inline-flex cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)]"
+          title={copyLabel}
+          aria-label={copyLabel}
+          className="btn-glass-3d inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-[var(--text-primary)]"
         >
           {copied ? (
-            <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <Check className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
           ) : (
-            <Copy className="h-3.5 w-3.5" />
+            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
           )}
-          {copied
-            ? lang === 'bn'
-              ? 'কপি হয়েছে'
-              : 'Copied'
-            : lang === 'bn'
-              ? 'লিংক কপি'
-              : 'Copy link'}
         </button>
         <button
           type="button"
           onClick={handleShare}
-          title={lang === 'bn' ? 'শেয়ার করুন' : 'Share'}
-          className="btn-glass-primary inline-flex cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold"
+          title={shareLabel}
+          aria-label={shareLabel}
+          className="btn-glass-primary inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl"
         >
-          <Share2 className="h-3.5 w-3.5" />
-          {lang === 'bn' ? 'শেয়ার' : 'Share'}
+          <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
     );
   }
 
   return (
-    <div className="glass-subtle rounded-2xl p-3.5">
+    <div className="glass-subtle rounded-2xl p-3">
       {label && (
         <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)]">
-          <Link2 className="h-3.5 w-3.5 shrink-0" />
+          <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{label}</span>
         </div>
       )}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1 truncate rounded-xl glass-panel px-3 py-2 font-mono-nums text-xs text-[var(--text-secondary)]">
           {url}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="btn-glass-3d inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)]"
-          >
-            {copied ? (
-              <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" />
-            )}
-            {copied
-              ? lang === 'bn'
-                ? 'কপি হয়েছে'
-                : 'Copied'
-              : lang === 'bn'
-                ? 'কপি'
-                : 'Copy'}
-          </button>
-          <button
-            type="button"
-            onClick={handleShare}
-            className="btn-glass-primary inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
-          >
-            <Share2 className="h-3.5 w-3.5" />
-            {lang === 'bn' ? 'শেয়ার' : 'Share'}
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleCopy}
+          title={copyLabel}
+          aria-label={copyLabel}
+          className="btn-glass-3d inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[var(--text-primary)]"
+        >
+          {copied ? (
+            <Check className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+          ) : (
+            <Copy className="h-4 w-4" aria-hidden="true" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={handleShare}
+          title={shareLabel}
+          aria-label={shareLabel}
+          className="btn-glass-primary inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl"
+        >
+          <Share2 className="h-4 w-4" aria-hidden="true" />
+        </button>
       </div>
     </div>
   );
