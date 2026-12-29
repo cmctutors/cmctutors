@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  isSignInWithEmailLink,
+  onAuthStateChanged,
+  signInWithEmailLink,
+  signInWithPopup,
+  signOut,
+  User,
+} from 'firebase/auth';
 import {
   AppView,
   Gender,
@@ -21,6 +28,7 @@ import {
 import { DEFAULT_SITE_CATALOG } from './data/seed';
 import { auth, googleProvider } from './lib/firebase';
 import {
+  checkEmailMatchesAccount,
   confirmApplicationContact,
   createTuitionPost,
   deleteTuitionPost,
@@ -68,7 +76,7 @@ import {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
-import { AuthModal } from './components/AuthModal';
+import { AuthModal, EMAIL_RESET_STORAGE_KEY, EmailResetState } from './components/AuthModal';
 import { TuitionBoard } from './components/TuitionBoard';
 import { GuardianDashboard } from './components/GuardianDashboard';
 import { TutorDashboard } from './components/TutorDashboard';
@@ -143,6 +151,9 @@ function MainApp() {
   });
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [emailResetState, setEmailResetState] = useState<EmailResetState | null>(null);
+  const pendingEmailLinkUrlRef = useRef<string | null>(null);
+  const emailLinkHandledRef = useRef(false);
 
   const [publicTuitions, setPublicTuitions] = useState<TuitionPost[]>([]);
   const [deepLinkTuition, setDeepLinkTuition] = useState<TuitionPost | null>(null);
@@ -290,6 +301,97 @@ function MainApp() {
       setFbUser(user);
     });
     return () => unsub();
+  }, []);
+
+  // Handle real Firebase Email Link verification when user returns from email inbox
+  useEffect(() => {
+    if (emailLinkHandledRef.current || typeof window === 'undefined') return;
+    const href = window.location.href;
+    if (!isSignInWithEmailLink(auth, href)) return;
+    emailLinkHandledRef.current = true;
+
+    const cleanUrl = () => {
+      window.history.replaceState({}, '', window.location.pathname);
+    };
+
+    let saved: { role?: UserRole; phone?: string; email?: string; ts?: number } | null = null;
+    try {
+      const raw = localStorage.getItem(EMAIL_RESET_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          role?: UserRole;
+          phone?: string;
+          email?: string;
+          ts?: number;
+        };
+        const fresh = typeof parsed.ts === 'number' && Date.now() - parsed.ts < 24 * 60 * 60 * 1000;
+        if (fresh && parsed.role && parsed.phone && parsed.email) {
+          saved = parsed;
+        }
+      }
+    } catch {
+      saved = null;
+    }
+
+    if (!saved) {
+      pendingEmailLinkUrlRef.current = href;
+      setAuthRole('tutor');
+      setEmailResetState({ stage: 'needs_info' });
+      setAuthModalOpen(true);
+      cleanUrl();
+      return;
+    }
+
+    const { role: savedRole, phone: savedPhone, email: savedEmail } = saved;
+    void (async () => {
+      try {
+        const cred = await signInWithEmailLink(auth, savedEmail!, href);
+        if (!cred.user.emailVerified) {
+          await signOut(auth);
+          throw new Error('EMAIL_NOT_VERIFIED');
+        }
+        const match = await checkEmailMatchesAccount(savedRole!, savedPhone!, savedEmail!);
+        if (match.status !== 'ok') {
+          await signOut(auth);
+          throw new Error('EMAIL_MISMATCH');
+        }
+        setAuthRole(savedRole!);
+        setEmailResetState({
+          stage: 'verified',
+          role: savedRole,
+          phone: savedPhone,
+          email: savedEmail,
+        });
+        setAuthModalOpen(true);
+      } catch (err) {
+        try {
+          localStorage.removeItem(EMAIL_RESET_STORAGE_KEY);
+        } catch {
+          // Ignore
+        }
+        const code = (err as { code?: string })?.code ?? '';
+        const bn = localStorage.getItem('omega_lang') === 'bn';
+        const message =
+          code === 'auth/expired-action-code' || code === 'auth/invalid-action-code'
+            ? bn
+              ? 'ভেরিফিকেশন লিংকটির মেয়াদ শেষ হয়ে গেছে বা আগে ব্যবহৃত হয়েছে। নতুন লিংক পাঠান।'
+              : 'This verification link is invalid or expired. Please request a new link.'
+            : bn
+            ? 'ইমেইল ভেরিফিকেশন সম্পন্ন হয়নি। আবার চেষ্টা করুন।'
+            : 'Could not verify email link. Please try again.';
+        setAuthRole(savedRole!);
+        setEmailResetState({
+          stage: 'error',
+          role: savedRole,
+          phone: savedPhone,
+          email: savedEmail,
+          error: message,
+        });
+        setAuthModalOpen(true);
+      } finally {
+        cleanUrl();
+      }
+    })();
   }, []);
 
   const isAdmin = useMemo(() => {
@@ -482,6 +584,9 @@ function MainApp() {
     if (code === 'INVALID_PIN') {
       return bn ? '৪ সংখ্যার পিন দিন।' : 'Enter a 4-digit PIN.';
     }
+    if (code === 'INVALID_EMAIL') {
+      return bn ? 'সঠিক ইমেইল এড্রেস দিন।' : 'Enter a valid email address.';
+    }
     return bn ? 'লগইন হয়নি। আবার চেষ্টা করুন।' : 'Authentication failed.';
   };
 
@@ -509,6 +614,7 @@ function MainApp() {
     phone: string;
     pin: string;
     name: string;
+    email?: string;
     year: string;
     batch: string;
     course: string;
@@ -562,6 +668,7 @@ function MainApp() {
     phone: string;
     pin: string;
     name: string;
+    email?: string;
   }) => {
     setAuthLoading(true);
     setAuthError(null);
@@ -582,9 +689,49 @@ function MainApp() {
     }
   };
 
+  const handleCompleteEmailLink = async (
+    role: UserRole,
+    phone: string,
+    email: string
+  ) => {
+    const linkUrl = pendingEmailLinkUrlRef.current;
+    if (!linkUrl) {
+      throw new Error('auth/invalid-action-code');
+    }
+    const cred = await signInWithEmailLink(auth, email, linkUrl);
+    if (!cred.user.emailVerified) {
+      await signOut(auth);
+      throw new Error('auth/invalid-action-code');
+    }
+    const match = await checkEmailMatchesAccount(role, phone, email);
+    if (match.status !== 'ok') {
+      await signOut(auth);
+      setEmailResetState({
+        stage: 'needs_info',
+        role,
+        phone,
+        email,
+        error:
+          lang === 'bn'
+            ? 'এই মোবাইল নম্বর ও ইমেইল কোনো অ্যাকাউন্টের সাথে মিলছে না।'
+            : 'This mobile number and email do not match any account.',
+      });
+      return;
+    }
+    pendingEmailLinkUrlRef.current = null;
+    setEmailResetState({ stage: 'verified', role, phone, email });
+  };
+
   const handleResetPin = async (role: UserRole, phone: string, newPin: string) => {
     const result = await resetPinWithVerifiedPhone({ role, phone, newPin });
     await signOut(auth).catch(() => undefined);
+    setEmailResetState(null);
+    pendingEmailLinkUrlRef.current = null;
+    try {
+      localStorage.removeItem(EMAIL_RESET_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
 
     sessionStorage.setItem('cmc_login_popup_seen', '1');
     if (result.tutorSession) {
@@ -1059,6 +1206,12 @@ function MainApp() {
         lang={lang}
         loading={authLoading}
         error={authError}
+        emailResetState={emailResetState}
+        onClearEmailReset={() => {
+          setEmailResetState(null);
+          pendingEmailLinkUrlRef.current = null;
+        }}
+        onCompleteEmailLink={handleCompleteEmailLink}
         onClose={closeAuthModal}
         onTutorLogin={handleTutorLogin}
         onTutorRegister={handleTutorRegister}

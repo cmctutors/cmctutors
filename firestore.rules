@@ -39,14 +39,30 @@ service cloud.firestore {
         && request.auth.token.phone_number is string
         && request.auth.token.phone_number.matches('^\\+8801[3-9][0-9]{8}$');
     }
+    function isEmailVerifiedFor(data) {
+      return isVerified()
+        && ('email' in data)
+        && data.email is string
+        && data.email.size() >= 5
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == data.email.lower();
+    }
+    function isValidOptionalEmail(data) {
+      return !('email' in data) || (
+        data.email is string
+        && data.email.size() <= 180
+        && (data.email == '' || data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'))
+      );
+    }
 
     // ---- Validation Blueprints ----
     function isValidTutorAuth(data) {
       return data.keys().hasAll(['phoneKey', 'tutorId', 'name', 'salt', 'pinHash', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['phoneKey', 'tutorId', 'name', 'salt', 'pinHash', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['phoneKey', 'tutorId', 'name', 'email', 'salt', 'pinHash', 'createdAt', 'updatedAt'])
         && isTutorPhoneKey(data.phoneKey)
         && isValidId(data.tutorId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isValidOptionalEmail(data)
         && data.salt is string && data.salt.matches('^[a-f0-9]{32}$')
         && data.pinHash is string && data.pinHash.matches('^[a-f0-9]{64}$')
         && data.createdAt is timestamp
@@ -55,9 +71,10 @@ service cloud.firestore {
 
     function isValidGuardianAuth(data) {
       return data.keys().hasAll(['phoneKey', 'name', 'salt', 'pinHash', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['phoneKey', 'name', 'salt', 'pinHash', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['phoneKey', 'name', 'email', 'salt', 'pinHash', 'createdAt', 'updatedAt'])
         && isGuardianPhoneKey(data.phoneKey)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isValidOptionalEmail(data)
         && data.salt is string && data.salt.matches('^[a-f0-9]{32}$')
         && data.pinHash is string && data.pinHash.matches('^[a-f0-9]{64}$')
         && data.createdAt is timestamp
@@ -363,14 +380,17 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isTutorPhoneKey(phoneKey) && (
         isAdmin() || (
-          isPhoneVerified()
+          (isPhoneVerified() || isEmailVerifiedFor(existing()))
           && isValidTutorAuth(incoming())
           && incoming().phoneKey == existing().phoneKey
           && incoming().tutorId == existing().tutorId
           && incoming().name == existing().name
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['salt', 'pinHash', 'updatedAt'])
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['salt', 'pinHash', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+          )
         )
       );
       allow delete: if isAdmin() && isTutorPhoneKey(phoneKey);
@@ -387,13 +407,16 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isGuardianPhoneKey(phoneKey) && (
         isAdmin() || (
-          isPhoneVerified()
+          (isPhoneVerified() || isEmailVerifiedFor(existing()))
           && isValidGuardianAuth(incoming())
           && incoming().phoneKey == existing().phoneKey
           && incoming().name == existing().name
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['salt', 'pinHash', 'updatedAt'])
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['salt', 'pinHash', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+          )
         )
       );
       allow delete: if isAdmin() && isGuardianPhoneKey(phoneKey);

@@ -8,6 +8,7 @@
         "phoneKey": { "type": "string", "maxLength": 64, "pattern": "^t_[a-f0-9]{32}$" },
         "tutorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 180 },
         "salt": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{32}$" },
         "pinHash": { "type": "string", "maxLength": 128, "pattern": "^[a-f0-9]{64}$" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -22,6 +23,7 @@
       "properties": {
         "phoneKey": { "type": "string", "maxLength": 64, "pattern": "^g_[a-f0-9]{32}$" },
         "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 180 },
         "salt": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{32}$" },
         "pinHash": { "type": "string", "maxLength": 128, "pattern": "^[a-f0-9]{64}$" },
         "createdAt": { "type": "string", "format": "date-time" },

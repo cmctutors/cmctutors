@@ -32,6 +32,28 @@ export function isValidBdPhone(raw: string): boolean {
   return /^01[3-9]\d{8}$/.test(normalized);
 }
 
+export function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase().slice(0, 180);
+}
+
+export function isValidEmail(raw: string): boolean {
+  const clean = normalizeEmail(raw);
+  if (clean.length < 5 || clean.length > 180) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+}
+
+export function maskEmail(raw: string): string {
+  const clean = normalizeEmail(raw);
+  const atIdx = clean.indexOf('@');
+  if (atIdx <= 0) return '•••';
+  const local = clean.slice(0, atIdx);
+  const domain = clean.slice(atIdx + 1);
+  if (local.length <= 2) {
+    return `${local[0] ?? '•'}***@${domain}`;
+  }
+  return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
+}
+
 export function computeCooldownState(
   applications: MinimalApplication[],
   explicitCooldownUntilMs: number,

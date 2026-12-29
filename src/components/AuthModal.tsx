@@ -5,6 +5,8 @@ import {
   GraduationCap,
   KeyRound,
   Lock,
+  Mail,
+  MailCheck,
   Phone,
   UserPlus,
   Users,
@@ -13,18 +15,45 @@ import {
 import {
   ConfirmationResult,
   RecaptchaVerifier,
+  sendSignInLinkToEmail,
   signInWithPhoneNumber,
   signOut,
 } from 'firebase/auth';
 import { Gender, Language, UserRole } from '../types';
 import { CMC_COURSES, CMC_SESSIONS, CMC_YEARS, GENERATED_AVATARS } from '../data/seed';
-import { isValidBdPhone, normalizeBdPhone } from '../utils/rules';
+import {
+  isValidBdPhone,
+  isValidEmail,
+  maskEmail,
+  normalizeBdPhone,
+  normalizeEmail,
+} from '../utils/rules';
 import { isValidPin } from '../utils/cryptoAuth';
 import { auth } from '../lib/firebase';
-import { checkAccountExistsByPhone } from '../lib/firestoreService';
+import {
+  checkAccountExistsByPhone,
+  checkEmailMatchesAccount,
+} from '../lib/firestoreService';
 
 type AuthMode = 'login' | 'register' | 'forgot';
-type ForgotStep = 'phone' | 'otp' | 'new_pin';
+type ForgotMethod = 'email' | 'phone';
+type ForgotStep =
+  | 'email'
+  | 'email_sent'
+  | 'email_confirm_info'
+  | 'phone'
+  | 'otp'
+  | 'new_pin';
+
+export interface EmailResetState {
+  stage: 'verified' | 'needs_info' | 'error';
+  role?: UserRole;
+  phone?: string;
+  email?: string;
+  error?: string | null;
+}
+
+export const EMAIL_RESET_STORAGE_KEY = 'cmc_email_reset_pending';
 
 interface AuthModalProps {
   open: boolean;
@@ -32,12 +61,16 @@ interface AuthModalProps {
   lang: Language;
   loading: boolean;
   error: string | null;
+  emailResetState?: EmailResetState | null;
+  onClearEmailReset?: () => void;
+  onCompleteEmailLink?: (role: UserRole, phone: string, email: string) => Promise<void>;
   onClose: () => void;
   onTutorLogin: (phone: string, pin: string) => Promise<void>;
   onTutorRegister: (params: {
     phone: string;
     pin: string;
     name: string;
+    email?: string;
     year: string;
     batch: string;
     course: string;
@@ -49,6 +82,7 @@ interface AuthModalProps {
     phone: string;
     pin: string;
     name: string;
+    email?: string;
   }) => Promise<void>;
   onResetPin: (role: UserRole, phone: string, newPin: string) => Promise<void>;
   sessions?: string[];
@@ -60,6 +94,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   lang,
   loading,
   error,
+  emailResetState,
+  onClearEmailReset,
+  onCompleteEmailLink,
   onClose,
   onTutorLogin,
   onTutorRegister,
@@ -71,9 +108,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const bn = lang === 'bn';
   const [role, setRole] = useState<UserRole>(defaultRole);
   const [mode, setMode] = useState<AuthMode>('login');
-  const [forgotStep, setForgotStep] = useState<ForgotStep>('phone');
+  const [forgotMethod, setForgotMethod] = useState<ForgotMethod>('email');
+  const [forgotStep, setForgotStep] = useState<ForgotStep>('email');
+  const [verifiedVia, setVerifiedVia] = useState<ForgotMethod>('email');
 
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [maskedSentEmail, setMaskedSentEmail] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [otp, setOtp] = useState('');
@@ -102,19 +144,52 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   useEffect(() => {
-    if (open) {
-      setRole(defaultRole);
+    if (resendCooldown <= 0) return;
+    const t = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [resendCooldown]);
+
+  useEffect(() => {
+    if (!open || !emailResetState) return;
+    if (emailResetState.role) setRole(emailResetState.role);
+    if (emailResetState.phone) setPhone(emailResetState.phone);
+    if (emailResetState.email) setEmail(emailResetState.email);
+    setMode('forgot');
+    setForgotMethod('email');
+    if (emailResetState.stage === 'verified') {
+      setVerifiedVia('email');
+      setForgotStep('new_pin');
+      setPin('');
+      setConfirmPin('');
       setLocalError(null);
+    } else if (emailResetState.stage === 'needs_info') {
+      setForgotStep('email_confirm_info');
+      setLocalError(emailResetState.error ?? null);
+    } else {
+      setForgotStep('email');
+      setLocalError(emailResetState.error ?? null);
+    }
+  }, [open, emailResetState]);
+
+  useEffect(() => {
+    if (open) {
+      if (!emailResetState) {
+        setRole(defaultRole);
+        setLocalError(null);
+      }
     } else {
       setPin('');
       setConfirmPin('');
       setOtp('');
       setMode('login');
-      setForgotStep('phone');
+      setForgotMethod('email');
+      setForgotStep('email');
       setLocalError(null);
       clearRecaptcha();
     }
-  }, [open, defaultRole]);
+  }, [open, defaultRole, emailResetState]);
 
   useEffect(() => {
     return () => clearRecaptcha();
@@ -128,41 +203,88 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setConfirmPin('');
         setOtp('');
         setMode('login');
-        setForgotStep('phone');
+        setForgotMethod('email');
+        setForgotStep('email');
         setLocalError(null);
         clearRecaptcha();
+        onClearEmailReset?.();
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, onClearEmailReset]);
 
   const handleClose = () => {
     setPin('');
     setConfirmPin('');
     setOtp('');
     setMode('login');
-    setForgotStep('phone');
+    setForgotMethod('email');
+    setForgotStep('email');
     setLocalError(null);
     clearRecaptcha();
+    onClearEmailReset?.();
     onClose();
   };
 
   const switchToLogin = () => {
     setMode('login');
-    setForgotStep('phone');
+    setForgotMethod('email');
+    setForgotStep('email');
     setPin('');
     setConfirmPin('');
     setOtp('');
     setLocalError(null);
     clearRecaptcha();
+    onClearEmailReset?.();
   };
 
   if (!open) return null;
 
   const displayError = localError || error;
   const isBusy = loading || resetBusy;
+
+  const mapEmailAuthError = (err: unknown): string => {
+    const code = (err as { code?: string })?.code ?? '';
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    if (code === 'auth/operation-not-allowed') {
+      return bn
+        ? 'ইমেইল ভেরিফিকেশন এখনো চালু নেই। Firebase Console → Authentication → Sign-in method → Email/Password থেকে "Email link (passwordless sign-in)" চালু করুন।'
+        : 'Email link verification is not enabled yet. In Firebase Console → Authentication → Sign-in method → Email/Password, enable "Email link (passwordless sign-in)".';
+    }
+    if (
+      code === 'auth/unauthorized-continue-uri' ||
+      code === 'auth/invalid-continue-uri' ||
+      code === 'auth/missing-continue-uri' ||
+      code === 'auth/unauthorized-domain'
+    ) {
+      return bn
+        ? `এই ডোমেইন (${host}) Firebase Authorized domains-এ যুক্ত নেই। Authentication → Settings → Authorized domains-এ "${host}" যোগ করুন।`
+        : `This domain (${host}) is not in Firebase Authorized domains. Add "${host}" under Authentication → Settings → Authorized domains.`;
+    }
+    if (code === 'auth/invalid-email') {
+      return bn ? 'সঠিক ইমেইল এড্রেস দিন।' : 'Enter a valid email address.';
+    }
+    if (code === 'auth/too-many-requests' || code === 'auth/quota-exceeded') {
+      return bn
+        ? 'অনেকবার ইমেইল পাঠানো হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।'
+        : 'Too many email requests. Please try again later.';
+    }
+    if (code === 'auth/expired-action-code' || code === 'auth/invalid-action-code') {
+      return bn
+        ? 'ভেরিফিকেশন লিংকটির মেয়াদ শেষ হয়ে গেছে বা আগে ব্যবহৃত হয়েছে। নতুন লিংক পাঠান।'
+        : 'This verification link is invalid or expired. Please request a new link.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return bn
+        ? 'নেটওয়ার্ক সমস্যার কারণে ইমেইল পাঠানো যায়নি। আবার চেষ্টা করুন।'
+        : 'Network error while sending email. Please try again.';
+    }
+    return bn
+      ? 'ইমেইল ভেরিফিকেশন পাঠানো যায়নি। আবার চেষ্টা করুন।'
+      : 'Could not send verification email. Please try again.';
+  };
 
   const mapPhoneAuthError = (err: unknown): string => {
     const code = (err as { code?: string })?.code ?? '';
@@ -229,13 +351,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setLocalError(bn ? 'পূর্ণ নাম লিখুন।' : 'Enter your full name.');
       return;
     }
+
+    const cleanEmail = normalizeEmail(email);
+    if (!isValidEmail(cleanEmail)) {
+      setLocalError(
+        bn
+          ? 'পিন রিকভারির জন্য সঠিক ইমেইল এড্রেস দিন।'
+          : 'Enter a valid email address for PIN recovery.'
+      );
+      return;
+    }
+
     if (pin !== confirmPin) {
       setLocalError(bn ? 'পিন দুটি মেলেনি।' : 'PINs do not match.');
       return;
     }
 
     if (role === 'guardian') {
-      await onGuardianRegister({ phone, pin, name });
+      await onGuardianRegister({ phone, pin, name, email: cleanEmail });
     } else {
       const defaultAvatar =
         gender === 'female' ? GENERATED_AVATARS[1].url : GENERATED_AVATARS[0].url;
@@ -243,6 +376,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         phone,
         pin,
         name,
+        email: cleanEmail,
         year,
         batch,
         course,
@@ -252,6 +386,119 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
     setPin('');
     setConfirmPin('');
+  };
+
+  const sendVerificationEmailLink = async () => {
+    setLocalError(null);
+    const normalizedPhone = normalizeBdPhone(phone);
+    const cleanEmail = normalizeEmail(email);
+
+    if (!isValidBdPhone(normalizedPhone)) {
+      setLocalError(
+        bn
+          ? 'সঠিক মোবাইল নম্বর দিন (01XXXXXXXXX)।'
+          : 'Enter a valid BD mobile number (01XXXXXXXXX).'
+      );
+      return;
+    }
+    if (!isValidEmail(cleanEmail)) {
+      setLocalError(bn ? 'সঠিক ইমেইল এড্রেস দিন।' : 'Enter a valid email address.');
+      return;
+    }
+
+    setResetBusy(true);
+    try {
+      const check = await checkEmailMatchesAccount(role, normalizedPhone, cleanEmail);
+      if (check.status !== 'ok') {
+        if (check.status === 'not_found') {
+          setLocalError(
+            bn
+              ? 'এই নম্বরে কোনো অ্যাকাউন্ট পাওয়া যায়নি।'
+              : 'No account found for this mobile number.'
+          );
+        } else if (check.status === 'no_email') {
+          setLocalError(
+            bn
+              ? 'এই অ্যাকাউন্টে এখনো কোনো ইমেইল যুক্ত নেই। Mobile OTP দিয়ে চেষ্টা করুন।'
+              : 'No email is linked to this account yet. Please use Mobile OTP.'
+          );
+        } else {
+          setLocalError(
+            bn
+              ? 'এই ইমেইলটি এই মোবাইল নম্বরের সাথে মিলছে না।'
+              : 'This email does not match the registered account.'
+          );
+        }
+        return;
+      }
+
+      const continueUrl = `${window.location.origin}/?reset=email`;
+      await sendSignInLinkToEmail(auth, cleanEmail, {
+        url: continueUrl,
+        handleCodeInApp: true,
+      });
+
+      try {
+        localStorage.setItem(
+          EMAIL_RESET_STORAGE_KEY,
+          JSON.stringify({
+            role,
+            phone: normalizedPhone,
+            email: cleanEmail,
+            ts: Date.now(),
+          })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+
+      setMaskedSentEmail(check.maskedEmail || maskEmail(cleanEmail));
+      setResendCooldown(60);
+      setForgotStep('email_sent');
+    } catch (err) {
+      setLocalError(mapEmailAuthError(err));
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleSendEmailLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendVerificationEmailLink();
+  };
+
+  const handleConfirmEmailInfo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    const normalizedPhone = normalizeBdPhone(phone);
+    const cleanEmail = normalizeEmail(email);
+
+    if (!isValidBdPhone(normalizedPhone)) {
+      setLocalError(
+        bn
+          ? 'সঠিক মোবাইল নম্বর দিন (01XXXXXXXXX)।'
+          : 'Enter a valid BD mobile number (01XXXXXXXXX).'
+      );
+      return;
+    }
+    if (!isValidEmail(cleanEmail)) {
+      setLocalError(bn ? 'সঠিক ইমেইল এড্রেস দিন।' : 'Enter a valid email address.');
+      return;
+    }
+
+    if (!onCompleteEmailLink) {
+      setForgotStep('email');
+      return;
+    }
+
+    setResetBusy(true);
+    try {
+      await onCompleteEmailLink(role, normalizedPhone, cleanEmail);
+    } catch (err) {
+      setLocalError(mapEmailAuthError(err));
+    } finally {
+      setResetBusy(false);
+    }
   };
 
   const handleSendOtp = async (e: React.FormEvent) => {
@@ -320,6 +567,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setLocalError(bn ? 'মোবাইল নম্বর মেলেনি।' : 'Verified phone number does not match.');
         return;
       }
+      setVerifiedVia('phone');
       setPin('');
       setConfirmPin('');
       setForgotStep('new_pin');
@@ -349,14 +597,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setPin('');
       setConfirmPin('');
       setOtp('');
-      setForgotStep('phone');
+      setForgotMethod('email');
+      setForgotStep('email');
       setMode('login');
       clearRecaptcha();
+      try {
+        localStorage.removeItem(EMAIL_RESET_STORAGE_KEY);
+      } catch {
+        // Ignore
+      }
+      onClearEmailReset?.();
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (msg === 'PHONE_NOT_VERIFIED') {
-        setForgotStep('phone');
-        setLocalError(bn ? 'আবার মোবাইল নম্বর যাচাই করুন।' : 'Please verify your mobile number again.');
+      if (msg === 'PHONE_NOT_VERIFIED' || msg === 'EMAIL_OR_PHONE_NOT_VERIFIED') {
+        setForgotStep(verifiedVia === 'email' ? 'email' : 'phone');
+        setLocalError(
+          bn
+            ? 'যাচাইকরণের মেয়াদ শেষ হয়েছে। আবার ভেরিফাই করুন।'
+            : 'Verification expired. Please verify your email or mobile again.'
+        );
       } else {
         setLocalError(bn ? 'পিন পরিবর্তন করা যায়নি।' : 'Could not reset PIN. Please try again.');
       }
@@ -364,6 +623,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setResetBusy(false);
     }
   };
+
+  const subtitleText =
+    mode === 'forgot'
+      ? forgotStep === 'email'
+        ? bn
+          ? 'নিবন্ধিত ইমেইলে আসল ভেরিফিকেশন লিংক পাঠানো হবে।'
+          : 'We will send a real verification link to your registered email.'
+        : forgotStep === 'email_sent'
+        ? bn
+          ? 'ইমেইল ইনবক্স খুলে ভেরিফিকেশন লিংকে ক্লিক করুন।'
+          : 'Open your inbox and click the verification link.'
+        : forgotStep === 'email_confirm_info'
+        ? bn
+          ? 'যাচাই সম্পন্ন করতে মোবাইল ও ইমেইল নিশ্চিত করুন।'
+          : 'Confirm your mobile number and email to complete verification.'
+        : forgotStep === 'phone'
+        ? bn
+          ? 'নিবন্ধিত মোবাইল নম্বর দিয়ে যাচাই করুন।'
+          : 'Verify your registered mobile number.'
+        : forgotStep === 'otp'
+        ? bn
+          ? 'ফোনে পাঠানো ৬ সংখ্যার OTP দিন।'
+          : 'Enter the 6-digit OTP sent to your phone.'
+        : bn
+        ? 'নতুন ৪ সংখ্যার পিন সেট করুন।'
+        : 'Set a new 4-digit PIN.'
+      : bn
+      ? 'মোবাইল ও ৪ সংখ্যার পিন।'
+      : 'Mobile number & 4-digit PIN.';
 
   return (
     <div
@@ -386,7 +674,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </button>
 
         <div className="space-y-1 pr-9">
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)]">
+          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
             {mode === 'forgot' ? (
               <KeyRound className="w-4 h-4" aria-hidden="true" />
             ) : role === 'tutor' ? (
@@ -404,7 +692,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 : 'Guardian / Student'}
             </span>
           </div>
-          <h2 id="auth-modal-title" className="font-display text-2xl font-bold text-[var(--text-primary)]">
+          <h2 id="auth-modal-title" className="font-display text-2xl font-semibold text-[var(--text-primary)]">
             {mode === 'forgot'
               ? bn
                 ? 'পিন রিসেট'
@@ -417,23 +705,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               ? 'নতুন অ্যাকাউন্ট'
               : 'Create Account'}
           </h2>
-          <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-            {mode === 'forgot'
-              ? forgotStep === 'phone'
-                ? bn
-                  ? 'নিবন্ধিত মোবাইল নম্বর দিয়ে যাচাই করুন।'
-                  : 'Verify your registered mobile number.'
-                : forgotStep === 'otp'
-                ? bn
-                  ? 'ফোনে পাঠানো ৬ সংখ্যার OTP দিন।'
-                  : 'Enter the 6-digit OTP sent to your phone.'
-                : bn
-                ? 'নতুন ৪ সংখ্যার পিন সেট করুন।'
-                : 'Set a new 4-digit PIN.'
-              : bn
-              ? 'মোবাইল ও ৪ সংখ্যার পিন।'
-              : 'Mobile number & 4-digit PIN.'}
-          </p>
+          <p className="text-xs sm:text-sm text-[var(--text-secondary)]">{subtitleText}</p>
         </div>
 
         {/* Role Switcher */}
@@ -444,7 +716,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               setRole('tutor');
               setLocalError(null);
             }}
-            className={`min-h-[40px] py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition-all ${
+            className={`min-h-[40px] py-2 rounded-xl text-xs sm:text-sm font-medium cursor-pointer transition-all ${
               role === 'tutor'
                 ? 'btn-glass-primary'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -458,7 +730,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               setRole('guardian');
               setLocalError(null);
             }}
-            className={`min-h-[40px] py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition-all ${
+            className={`min-h-[40px] py-2 rounded-xl text-xs sm:text-sm font-medium cursor-pointer transition-all ${
               role === 'guardian'
                 ? 'btn-glass-primary'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -480,7 +752,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   setConfirmPin('');
                   setLocalError(null);
                 }}
-                className={`min-h-[38px] py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-all ${
+                className={`min-h-[38px] py-1.5 rounded-lg text-xs sm:text-sm font-medium cursor-pointer transition-all ${
                   mode === 'login'
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                     : 'text-[var(--text-secondary)]'
@@ -496,7 +768,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   setConfirmPin('');
                   setLocalError(null);
                 }}
-                className={`min-h-[38px] py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-all ${
+                className={`min-h-[38px] py-1.5 rounded-lg text-xs sm:text-sm font-medium cursor-pointer transition-all ${
                   mode === 'register'
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                     : 'text-[var(--text-secondary)]'
@@ -518,7 +790,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder={bn ? 'নাম লিখুন' : 'Your name'}
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
               )}
@@ -540,10 +812,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="017XXXXXXXX"
-                    className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
               </div>
+
+              {mode === 'register' && (
+                <div className="space-y-1">
+                  <label htmlFor="auth-email" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'ইমেইল এড্রেস (পিন রিকভারি) *' : 'Email Address (for PIN recovery) *'}
+                  </label>
+                  <div className="relative">
+                    <Mail
+                      className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="auth-email"
+                      type="email"
+                      inputMode="email"
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@gmail.com"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
@@ -555,13 +851,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       type="button"
                       onClick={() => {
                         setMode('forgot');
-                        setForgotStep('phone');
+                        setForgotMethod('email');
+                        setForgotStep('email');
                         setPin('');
                         setConfirmPin('');
                         setOtp('');
                         setLocalError(null);
                       }}
-                      className="text-xs font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                      className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
                     >
                       {bn ? 'পিন ভুলে গেছেন?' : 'Forgot PIN?'}
                     </button>
@@ -582,7 +879,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     value={pin}
                     onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
                     placeholder="••••"
-                    className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums tracking-[0.25em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums tracking-[0.25em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
               </div>
@@ -603,7 +900,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       value={confirmPin}
                       onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
                       placeholder="••••"
-                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums tracking-[0.25em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums tracking-[0.25em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                     />
                   </div>
 
@@ -617,7 +914,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           id="auth-year"
                           value={year}
                           onChange={(e) => setYear(e.target.value)}
-                          className="w-full min-h-[42px] px-3 py-2 rounded-xl text-base sm:text-xs glass-subtle text-[var(--text-primary)]"
+                          className="w-full min-h-[42px] px-3 py-2 rounded-xl text-base sm:text-xs font-normal glass-subtle text-[var(--text-primary)]"
                         >
                           {CMC_YEARS.map((y) => (
                             <option key={y.value} value={y.value}>
@@ -635,7 +932,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           id="auth-course"
                           value={course}
                           onChange={(e) => setCourse(e.target.value)}
-                          className="w-full min-h-[42px] px-3 py-2 rounded-xl text-base sm:text-xs glass-subtle text-[var(--text-primary)]"
+                          className="w-full min-h-[42px] px-3 py-2 rounded-xl text-base sm:text-xs font-normal glass-subtle text-[var(--text-primary)]"
                         >
                           {CMC_COURSES.map((c) => (
                             <option key={c.value} value={c.value}>
@@ -653,7 +950,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           id="auth-batch"
                           value={batch}
                           onChange={(e) => setBatch(e.target.value)}
-                          className="filter-select w-full min-h-[42px] pl-3 py-2 rounded-xl text-base sm:text-xs font-mono-nums glass-subtle text-[var(--text-primary)] cursor-pointer"
+                          className="filter-select w-full min-h-[42px] pl-3 py-2 rounded-xl text-base sm:text-xs font-normal font-mono-nums glass-subtle text-[var(--text-primary)] cursor-pointer"
                         >
                           {sessionOptions.map((s) => (
                             <option key={s} value={s}>
@@ -671,7 +968,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           id="auth-gender"
                           value={gender}
                           onChange={(e) => setGender(e.target.value as Gender)}
-                          className="w-full min-h-[42px] px-3 py-2 rounded-xl text-base sm:text-xs glass-subtle text-[var(--text-primary)]"
+                          className="w-full min-h-[42px] px-3 py-2 rounded-xl text-base sm:text-xs font-normal glass-subtle text-[var(--text-primary)]"
                         >
                           <option value="male">{bn ? 'পুরুষ' : 'Male'}</option>
                           <option value="female">{bn ? 'মহিলা' : 'Female'}</option>
@@ -691,7 +988,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <button
                 type="submit"
                 disabled={isBusy}
-                className="btn-glass-primary w-full min-h-[46px] inline-flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                className="btn-glass-primary w-full min-h-[46px] inline-flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-sm font-medium disabled:opacity-60 cursor-pointer"
               >
                 {mode === 'register' && <UserPlus className="w-4 h-4" aria-hidden="true" />}
                 <span>
@@ -710,6 +1007,195 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </>
         ) : (
           <div className="space-y-3.5">
+            {forgotStep !== 'new_pin' && forgotStep !== 'email_confirm_info' && (
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl glass-subtle">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotMethod('email');
+                    setForgotStep('email');
+                    setLocalError(null);
+                    clearRecaptcha();
+                  }}
+                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium cursor-pointer transition-all ${
+                    forgotMethod === 'email'
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{bn ? 'ইমেইল' : 'Email'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotMethod('phone');
+                    setForgotStep('phone');
+                    setLocalError(null);
+                  }}
+                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium cursor-pointer transition-all ${
+                    forgotMethod === 'phone'
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{bn ? 'মোবাইল OTP' : 'Mobile OTP'}</span>
+                </button>
+              </div>
+            )}
+
+            {forgotStep === 'email' && (
+              <form onSubmit={handleSendEmailLink} className="space-y-3.5">
+                <div className="space-y-1">
+                  <label htmlFor="forgot-email-phone" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'নিবন্ধিত মোবাইল নম্বর *' : 'Registered Mobile Number *'}
+                  </label>
+                  <div className="relative">
+                    <Phone
+                      className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="forgot-email-phone"
+                      type="tel"
+                      inputMode="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="017XXXXXXXX"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="forgot-email" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'নিবন্ধিত ইমেইল এড্রেস *' : 'Registered Email Address *'}
+                  </label>
+                  <div className="relative">
+                    <Mail
+                      className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="forgot-email"
+                      type="email"
+                      inputMode="email"
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@gmail.com"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+
+                {displayError && (
+                  <p className="text-xs sm:text-sm text-red-800 bg-red-50/80 border border-red-300/70 rounded-xl px-3.5 py-2.5">
+                    {displayError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isBusy}
+                  className="btn-glass-primary w-full min-h-[46px] py-3 px-4 rounded-2xl text-sm font-medium disabled:opacity-60 cursor-pointer"
+                >
+                  {isBusy
+                    ? '...'
+                    : bn
+                    ? 'ভেরিফিকেশন ইমেইল পাঠান'
+                    : 'Send Verification Email'}
+                </button>
+              </form>
+            )}
+
+            {forgotStep === 'email_sent' && (
+              <div className="space-y-3.5">
+                <div className="glass-subtle rounded-2xl p-4 space-y-2 text-center">
+                  <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center mx-auto">
+                    <MailCheck className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <p className="text-sm font-semibold text-[var(--text-primary)]">
+                    {bn ? 'ভেরিফিকেশন লিংক পাঠানো হয়েছে!' : 'Verification link sent!'}
+                  </p>
+                  <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                    {bn
+                      ? `${maskedSentEmail} ইনবক্স চেক করুন এবং লিংকে ক্লিক করে নতুন ৪ সংখ্যার পিন সেট করুন। না পেলে Spam/Junk ফোল্ডার দেখুন।`
+                      : `Check ${maskedSentEmail} and click the verification link to set your new 4-digit PIN. Check Spam/Junk if not in Inbox.`}
+                  </p>
+                </div>
+
+                {displayError && (
+                  <p className="text-xs sm:text-sm text-red-800 bg-red-50/80 border border-red-300/70 rounded-xl px-3.5 py-2.5">
+                    {displayError}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  disabled={isBusy || resendCooldown > 0}
+                  onClick={() => void sendVerificationEmailLink()}
+                  className="btn-glass-3d w-full min-h-[44px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-medium text-[var(--text-primary)] disabled:opacity-60 cursor-pointer"
+                >
+                  {resendCooldown > 0
+                    ? bn
+                      ? `আবার পাঠান (${resendCooldown}s)`
+                      : `Resend in ${resendCooldown}s`
+                    : bn
+                    ? 'ইমেইল আবার পাঠান'
+                    : 'Resend Verification Email'}
+                </button>
+              </div>
+            )}
+
+            {forgotStep === 'email_confirm_info' && (
+              <form onSubmit={handleConfirmEmailInfo} className="space-y-3.5">
+                <div className="space-y-1">
+                  <label htmlFor="confirm-email-phone" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'নিবন্ধিত মোবাইল নম্বর *' : 'Registered Mobile Number *'}
+                  </label>
+                  <input
+                    id="confirm-email-phone"
+                    type="tel"
+                    inputMode="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="017XXXXXXXX"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="confirm-email-addr" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'ইমেইল এড্রেস *' : 'Email Address *'}
+                  </label>
+                  <input
+                    id="confirm-email-addr"
+                    type="email"
+                    inputMode="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@gmail.com"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  />
+                </div>
+
+                {displayError && (
+                  <p className="text-xs sm:text-sm text-red-800 bg-red-50/80 border border-red-300/70 rounded-xl px-3.5 py-2.5">
+                    {displayError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isBusy}
+                  className="btn-glass-primary w-full min-h-[46px] py-3 px-4 rounded-2xl text-sm font-medium disabled:opacity-60 cursor-pointer"
+                >
+                  {isBusy ? '...' : bn ? 'ইমেইল যাচাই সম্পন্ন করুন' : 'Complete Email Verification'}
+                </button>
+              </form>
+            )}
+
             {forgotStep === 'phone' && (
               <form onSubmit={handleSendOtp} className="space-y-3.5">
                 <div className="space-y-1">
@@ -728,7 +1214,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="017XXXXXXXX"
-                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                     />
                   </div>
                 </div>
@@ -742,7 +1228,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <button
                   type="submit"
                   disabled={isBusy}
-                  className="btn-glass-primary w-full min-h-[46px] py-3 px-4 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                  className="btn-glass-primary w-full min-h-[46px] py-3 px-4 rounded-2xl text-sm font-medium disabled:opacity-60 cursor-pointer"
                 >
                   {isBusy ? '...' : bn ? 'OTP পাঠান' : 'Send OTP'}
                 </button>
@@ -763,7 +1249,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     value={otp}
                     onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="••••••"
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums text-center tracking-[0.35em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums text-center tracking-[0.35em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
 
@@ -776,7 +1262,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <button
                   type="submit"
                   disabled={isBusy}
-                  className="btn-glass-primary w-full min-h-[46px] py-3 px-4 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                  className="btn-glass-primary w-full min-h-[46px] py-3 px-4 rounded-2xl text-sm font-medium disabled:opacity-60 cursor-pointer"
                 >
                   {isBusy ? '...' : bn ? 'যাচাই করুন' : 'Verify OTP'}
                 </button>
@@ -785,9 +1271,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             {forgotStep === 'new_pin' && (
               <form onSubmit={handleSetNewPin} className="space-y-3.5">
-                <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--accent)] glass-subtle rounded-xl px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-medium text-[var(--accent)] glass-subtle rounded-xl px-3.5 py-2.5">
                   <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{bn ? 'মোবাইল নম্বর যাচাই হয়েছে' : 'Mobile number verified'}</span>
+                  <span>
+                    {verifiedVia === 'email'
+                      ? bn
+                        ? 'ইমেইল এড্রেস যাচাই হয়েছে'
+                        : 'Email address verified'
+                      : bn
+                      ? 'মোবাইল নম্বর যাচাই হয়েছে'
+                      : 'Mobile number verified'}
+                  </span>
                 </div>
 
                 <div className="space-y-1">
@@ -804,7 +1298,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     value={pin}
                     onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
                     placeholder="••••"
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums tracking-[0.25em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums tracking-[0.25em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
 
@@ -822,7 +1316,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     value={confirmPin}
                     onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
                     placeholder="••••"
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums tracking-[0.25em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums tracking-[0.25em] glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
 
@@ -835,7 +1329,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <button
                   type="submit"
                   disabled={isBusy}
-                  className="btn-glass-primary w-full min-h-[46px] py-3 px-4 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                  className="btn-glass-primary w-full min-h-[46px] py-3 px-4 rounded-2xl text-sm font-medium disabled:opacity-60 cursor-pointer"
                 >
                   {isBusy ? '...' : bn ? 'নতুন পিন সেট করুন' : 'Save New PIN'}
                 </button>

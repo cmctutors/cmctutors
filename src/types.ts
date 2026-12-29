@@ -33,6 +33,7 @@ export interface TutorAuthRecord {
   phoneKey: string;
   tutorId: string;
   name: string;
+  email?: string;
   salt: string;
   pinHash: string;
   createdAt?: unknown;
@@ -48,6 +49,7 @@ export interface GuardianSession {
 export interface GuardianAuthRecord {
   phoneKey: string;
   name: string;
+  email?: string;
   salt: string;
   pinHash: string;
   createdAt?: unknown;

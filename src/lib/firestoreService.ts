@@ -49,8 +49,11 @@ import {
   getTuitionCode,
   isTuitionAvailableForApply,
   isValidBdPhone,
+  isValidEmail,
   isValidTuitionCode,
+  maskEmail,
   normalizeBdPhone,
+  normalizeEmail,
 } from '../utils/rules';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
@@ -71,6 +74,7 @@ export async function registerTutorWithPhonePin(params: {
   phone: string;
   pin: string;
   name: string;
+  email?: string;
   year: string;
   batch: string;
   course: string;
@@ -83,6 +87,10 @@ export async function registerTutorWithPhonePin(params: {
   }
   if (!isValidPin(params.pin)) {
     throw new Error('INVALID_PIN');
+  }
+  const cleanEmail = params.email ? normalizeEmail(params.email) : '';
+  if (cleanEmail && !isValidEmail(cleanEmail)) {
+    throw new Error('INVALID_EMAIL');
   }
 
   const phoneKey = await computePhoneKey(normalizedPhone, 't');
@@ -104,6 +112,7 @@ export async function registerTutorWithPhonePin(params: {
       phoneKey,
       tutorId,
       name: safeName,
+      ...(cleanEmail ? { email: cleanEmail } : {}),
       salt,
       pinHash,
       createdAt: serverTimestamp(),
@@ -147,7 +156,8 @@ export async function registerTutorWithPhonePin(params: {
       error instanceof Error &&
       (error.message === 'PHONE_EXISTS' ||
         error.message === 'INVALID_PHONE' ||
-        error.message === 'INVALID_PIN')
+        error.message === 'INVALID_PIN' ||
+        error.message === 'INVALID_EMAIL')
     ) {
       throw error;
     }
@@ -200,6 +210,7 @@ export async function registerGuardianWithPhonePin(params: {
   phone: string;
   pin: string;
   name: string;
+  email?: string;
 }): Promise<GuardianSession> {
   const normalizedPhone = normalizeBdPhone(params.phone);
   if (!isValidBdPhone(normalizedPhone)) {
@@ -207,6 +218,10 @@ export async function registerGuardianWithPhonePin(params: {
   }
   if (!isValidPin(params.pin)) {
     throw new Error('INVALID_PIN');
+  }
+  const cleanEmail = params.email ? normalizeEmail(params.email) : '';
+  if (cleanEmail && !isValidEmail(cleanEmail)) {
+    throw new Error('INVALID_EMAIL');
   }
 
   const phoneKey = await computePhoneKey(normalizedPhone, 'g');
@@ -225,6 +240,7 @@ export async function registerGuardianWithPhonePin(params: {
     await setDoc(authRef, {
       phoneKey,
       name: safeName,
+      ...(cleanEmail ? { email: cleanEmail } : {}),
       salt,
       pinHash,
       createdAt: serverTimestamp(),
@@ -237,7 +253,8 @@ export async function registerGuardianWithPhonePin(params: {
       error instanceof Error &&
       (error.message === 'PHONE_EXISTS' ||
         error.message === 'INVALID_PHONE' ||
-        error.message === 'INVALID_PIN')
+        error.message === 'INVALID_PIN' ||
+        error.message === 'INVALID_EMAIL')
     ) {
       throw error;
     }
@@ -305,6 +322,41 @@ export async function checkAccountExistsByPhone(
   }
 }
 
+export async function checkEmailMatchesAccount(
+  role: UserRole,
+  phone: string,
+  email: string
+): Promise<{ status: 'ok'; maskedEmail: string } | { status: 'not_found' | 'no_email' | 'mismatch' }> {
+  const normalizedPhone = normalizeBdPhone(phone);
+  const cleanEmail = normalizeEmail(email);
+  if (!isValidBdPhone(normalizedPhone)) {
+    throw new Error('INVALID_PHONE');
+  }
+  if (!isValidEmail(cleanEmail)) {
+    throw new Error('INVALID_EMAIL');
+  }
+  const prefix = role === 'tutor' ? 't' : 'g';
+  const collectionName = role === 'tutor' ? 'tutor_auth' : 'guardian_auth';
+  const phoneKey = await computePhoneKey(normalizedPhone, prefix);
+  try {
+    const snap = await getDoc(doc(db, collectionName, phoneKey));
+    if (!snap.exists()) {
+      return { status: 'not_found' };
+    }
+    const data = snap.data() as { email?: string };
+    const storedEmail = typeof data.email === 'string' ? normalizeEmail(data.email) : '';
+    if (!storedEmail) {
+      return { status: 'no_email' };
+    }
+    if (!constantTimeEqual(storedEmail, cleanEmail)) {
+      return { status: 'mismatch' };
+    }
+    return { status: 'ok', maskedEmail: maskEmail(storedEmail) };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `${collectionName}/${phoneKey}`);
+  }
+}
+
 export async function resetPinWithVerifiedPhone(params: {
   role: UserRole;
   phone: string;
@@ -318,9 +370,9 @@ export async function resetPinWithVerifiedPhone(params: {
     throw new Error('INVALID_PIN');
   }
   const expectedE164 = `+88${normalizedPhone}`;
-  if (!auth.currentUser || auth.currentUser.phoneNumber !== expectedE164) {
-    throw new Error('PHONE_NOT_VERIFIED');
-  }
+  const phoneVerified = Boolean(
+    auth.currentUser && auth.currentUser.phoneNumber === expectedE164
+  );
 
   const prefix = params.role === 'tutor' ? 't' : 'g';
   const collectionName = params.role === 'tutor' ? 'tutor_auth' : 'guardian_auth';
@@ -332,6 +384,22 @@ export async function resetPinWithVerifiedPhone(params: {
     if (!snap.exists()) {
       throw new Error('ACCOUNT_NOT_FOUND');
     }
+    const rawData = snap.data() as { email?: string };
+    const storedEmail = typeof rawData.email === 'string' ? normalizeEmail(rawData.email) : '';
+    const authEmail =
+      auth.currentUser?.email ? normalizeEmail(auth.currentUser.email) : '';
+    const emailVerified = Boolean(
+      auth.currentUser &&
+        auth.currentUser.emailVerified &&
+        storedEmail &&
+        authEmail &&
+        storedEmail === authEmail
+    );
+
+    if (!phoneVerified && !emailVerified) {
+      throw new Error(storedEmail ? 'EMAIL_OR_PHONE_NOT_VERIFIED' : 'PHONE_NOT_VERIFIED');
+    }
+
     const salt = generateSalt();
     const pinHash = await derivePinHash(normalizedPhone, params.newPin, salt);
 
@@ -366,6 +434,7 @@ export async function resetPinWithVerifiedPhone(params: {
       (error.message === 'INVALID_PHONE' ||
         error.message === 'INVALID_PIN' ||
         error.message === 'PHONE_NOT_VERIFIED' ||
+        error.message === 'EMAIL_OR_PHONE_NOT_VERIFIED' ||
         error.message === 'ACCOUNT_NOT_FOUND')
     ) {
       throw error;

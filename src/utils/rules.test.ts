@@ -16,8 +16,11 @@ import {
   isContactWindowExpired,
   isTuitionAvailableForApply,
   isValidBdPhone,
+  isValidEmail,
+  maskEmail,
   maskPhoneUntilAccepted,
   normalizeBdPhone,
+  normalizeEmail,
   parseDeepLinkParams,
   toTelHref,
   validateTuitionPostInput,
@@ -320,4 +323,11 @@ test('matches GPS coordinates to nearest Chattogram area within radius', () => {
   assert.equal(findNearestChattogramArea(23.8103, 90.4125), null); // Dhaka far outside 20km
 });
 
-
+test('validates, normalizes, and masks recovery email addresses', () => {
+  assert.equal(normalizeEmail('  User.Name@Gmail.COM  '), 'user.name@gmail.com');
+  assert.equal(isValidEmail('student@cmc.edu.bd'), true);
+  assert.equal(isValidEmail('not-an-email'), false);
+  assert.equal(isValidEmail('a@b'), false);
+  assert.equal(maskEmail('fahiim.shahriiar@gmail.com'), 'fa***r@gmail.com');
+  assert.equal(maskEmail('ab@gmail.com'), 'a***@gmail.com');
+});
