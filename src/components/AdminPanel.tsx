@@ -55,6 +55,9 @@ interface AdminPanelProps {
   userLocation: DetectedLocation | null;
   locating: boolean;
   onRefreshLocation: () => Promise<DetectedLocation | null>;
+  adminAuthLoading?: boolean;
+  adminAuthError?: string | null;
+  onClearAdminAuthError?: () => void;
   onAdminGoogleSignIn: () => Promise<void>;
   onAdminSignOut: () => Promise<void>;
   onVerifyTutor: (tutorId: string, status: VerificationStatus) => Promise<void>;
@@ -77,6 +80,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   userLocation,
   locating,
   onRefreshLocation,
+  adminAuthLoading = false,
+  adminAuthError = null,
+  onClearAdminAuthError,
   onAdminGoogleSignIn,
   onAdminSignOut,
   onVerifyTutor,
@@ -262,12 +268,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               {t.admin.lockedDesc}
             </p>
           </div>
+          {adminAuthError && (
+            <div
+              role="alert"
+              className="text-left text-xs sm:text-sm text-red-900 bg-red-50/90 border border-red-300/70 rounded-2xl px-4 py-3 flex items-start justify-between gap-2 leading-relaxed break-words"
+            >
+              <span className="min-w-0">{adminAuthError}</span>
+              {onClearAdminAuthError && (
+                <button
+                  type="button"
+                  onClick={onClearAdminAuthError}
+                  aria-label="Dismiss error"
+                  className="shrink-0 text-red-800 hover:text-red-950 cursor-pointer mt-0.5"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          )}
           <button
             type="button"
-            onClick={onAdminGoogleSignIn}
-            className="btn-glass-primary px-6 py-3 rounded-2xl text-sm font-semibold cursor-pointer"
+            disabled={adminAuthLoading}
+            onClick={() => void onAdminGoogleSignIn()}
+            className="btn-glass-primary px-6 py-3 rounded-2xl text-sm font-medium cursor-pointer disabled:opacity-60"
           >
-            {bn ? 'Google দিয়ে অ্যাডমিন লগইন' : 'Admin Sign In with Google'}
+            {adminAuthLoading
+              ? bn
+                ? 'লগইন হচ্ছে...'
+                : 'Signing in...'
+              : bn
+              ? 'Google দিয়ে অ্যাডমিন লগইন'
+              : 'Admin Sign In with Google'}
           </button>
         </div>
       </div>
@@ -283,12 +314,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <button
           type="button"
           onClick={() => void onAdminSignOut()}
-          className="btn-glass-3d min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+          className="btn-glass-3d min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
           <span>{bn ? 'অ্যাডমিন লগআউট' : 'Admin Sign Out'}</span>
         </button>
       </div>
+
+      {adminAuthError && (
+        <div
+          role="alert"
+          className="text-xs sm:text-sm text-red-900 bg-red-50/90 border border-red-300/70 rounded-2xl px-4 py-3 flex items-start justify-between gap-2 leading-relaxed break-words"
+        >
+          <span className="min-w-0">{adminAuthError}</span>
+          {onClearAdminAuthError && (
+            <button
+              type="button"
+              onClick={onClearAdminAuthError}
+              aria-label="Dismiss error"
+              className="shrink-0 text-red-800 hover:text-red-950 cursor-pointer mt-0.5"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl glass-subtle">

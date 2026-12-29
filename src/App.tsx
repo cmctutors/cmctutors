@@ -158,6 +158,8 @@ function MainApp() {
   const [adminApps, setAdminApps] = useState<TuitionApplication[]>([]);
 
   const [toast, setToast] = useState<string | null>(null);
+  const [adminAuthLoading, setAdminAuthLoading] = useState(false);
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -363,6 +365,13 @@ function MainApp() {
       setAdminApps(allApps);
     } catch (err) {
       console.error('Admin fetch error:', err);
+      const raw = err instanceof Error ? err.message : String(err);
+      const msg =
+        lang === 'bn'
+          ? `ডেটা লোড করতে Firebase সমস্যা হয়েছে: ${raw}`
+          : `Firebase error loading admin data: ${raw}`;
+      setAdminAuthError(msg);
+      showToast(msg);
     }
   };
 
@@ -580,25 +589,81 @@ function MainApp() {
     showToast(lang === 'bn' ? 'লগআউট হয়েছে।' : 'Signed out.');
   };
 
+  const formatAdminFirebaseError = (err: unknown): string => {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+    const message = err instanceof Error ? err.message : String(err ?? '');
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    const bn = lang === 'bn';
+
+    if (code === 'auth/unauthorized-domain' || message.includes('unauthorized-domain')) {
+      return bn
+        ? `এই ডোমেইনটি (${host}) Firebase Authentication-এ অনুমোদিত নয়। Firebase Console → Authentication → Settings → Authorized domains-এ "${host}" যোগ করুন।`
+        : `This domain (${host}) is not authorized in Firebase Authentication. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
+    if (code === 'auth/popup-blocked' || message.includes('popup-blocked')) {
+      return bn
+        ? 'ব্রাউজার পপ-আপ ব্লক করেছে। পপ-আপ অনুমতি দিয়ে আবার চেষ্টা করুন।'
+        : 'Popup was blocked by the browser. Allow popups and try again.';
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return bn
+        ? 'Google লগইন পপ-আপ বন্ধ করা হয়েছে। আবার চেষ্টা করুন।'
+        : 'Google sign-in popup was closed. Please try again.';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return bn
+        ? 'Firebase-এ Google Sign-In চালু করা নেই। Firebase Console → Authentication → Sign-in method থেকে Google চালু করুন।'
+        : 'Google Sign-In is disabled. Enable Google in Firebase Console → Authentication → Sign-in method.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return bn
+        ? 'নেটওয়ার্ক সমস্যার কারণে Firebase-এ সংযোগ হয়নি। ইন্টারনেট চেক করে আবার চেষ্টা করুন।'
+        : 'Network error connecting to Firebase. Check your connection and try again.';
+    }
+    if (code === 'auth/internal-error' || message.includes('internal-error')) {
+      return bn
+        ? `Firebase internal error হয়েছে (${host})। ব্রাউজার থার্ড-পার্টি কুকি/অ্যাড-ব্লকার চেক করুন এবং ডোমেইনটি Authorized domains-এ আছে কি না দেখুন।`
+        : `Firebase internal error on ${host}. Check third-party cookies/ad blockers and ensure this domain is in Authorized domains.`;
+    }
+    return code
+      ? `${bn ? 'Firebase ত্রুটি' : 'Firebase error'} (${code}): ${message}`
+      : message || (bn ? 'অ্যাডমিন লগইন ব্যর্থ হয়েছে।' : 'Admin sign-in failed.');
+  };
+
   const handleAdminGoogleSignIn = async () => {
+    if (adminAuthLoading) return;
+    setAdminAuthError(null);
+    setAdminAuthLoading(true);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       if (!isAuthorizedAdminEmail(cred.user.email, cred.user.emailVerified)) {
+        const pickedEmail = cred.user.email || 'unknown';
         await signOut(auth);
-        showToast(
+        const msg =
           lang === 'bn'
-            ? 'এই Google অ্যাকাউন্টটি অ্যাডমিন হিসেবে অনুমোদিত নয়।'
-            : 'This Google account is not authorized as admin.'
-        );
+            ? `এই Google অ্যাকাউন্ট (${pickedEmail}) অ্যাডমিন হিসেবে অনুমোদিত নয়। fahiim.shahriiar@gmail.com নির্বাচন করুন।`
+            : `This Google account (${pickedEmail}) is not authorized as admin. Please select fahiim.shahriiar@gmail.com.`;
+        setAdminAuthError(msg);
+        showToast(msg);
         return;
       }
+      await cred.user.getIdToken(true).catch(() => undefined);
+      setAdminAuthError(null);
       showToast(lang === 'bn' ? 'অ্যাডমিন লগইন সফল।' : 'Admin sign-in successful.');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Admin sign-in failed.');
+      const msg = formatAdminFirebaseError(err);
+      setAdminAuthError(msg);
+      showToast(msg);
+    } finally {
+      setAdminAuthLoading(false);
     }
   };
 
   const handleAdminSignOut = async () => {
+    setAdminAuthError(null);
     await signOut(auth);
     showToast(lang === 'bn' ? 'অ্যাডমিন লগআউট হয়েছে।' : 'Admin signed out.');
   };
@@ -929,10 +994,10 @@ function MainApp() {
             userLocation={userLocation}
             locating={locating}
             onRefreshLocation={() => refreshLocation(false)}
-            onAdminGoogleSignIn={async () => {
-              if (fbUser && !isAdmin) await handleAdminSignOut();
-              await handleAdminGoogleSignIn();
-            }}
+            adminAuthLoading={adminAuthLoading}
+            adminAuthError={adminAuthError}
+            onClearAdminAuthError={() => setAdminAuthError(null)}
+            onAdminGoogleSignIn={handleAdminGoogleSignIn}
             onAdminSignOut={handleAdminSignOut}
             onVerifyTutor={handleVerifyTutor}
             onDeleteTutor={handleDeleteTutor}
