@@ -5,8 +5,6 @@ import {
   GraduationCap,
   KeyRound,
   Lock,
-  Mail,
-  MailCheck,
   Phone,
   UserPlus,
   Users,
@@ -15,45 +13,18 @@ import {
 import {
   ConfirmationResult,
   RecaptchaVerifier,
-  sendSignInLinkToEmail,
   signInWithPhoneNumber,
   signOut,
 } from 'firebase/auth';
 import { Gender, Language, UserRole } from '../types';
 import { CMC_COURSES, CMC_SESSIONS, CMC_YEARS, GENERATED_AVATARS } from '../data/seed';
-import {
-  isValidBdPhone,
-  isValidEmail,
-  maskEmail,
-  normalizeBdPhone,
-  normalizeEmail,
-} from '../utils/rules';
+import { isValidBdPhone, normalizeBdPhone } from '../utils/rules';
 import { isValidPin } from '../utils/cryptoAuth';
 import { auth } from '../lib/firebase';
-import {
-  checkAccountExistsByPhone,
-  checkEmailMatchesAccount,
-} from '../lib/firestoreService';
+import { checkAccountExistsByPhone } from '../lib/firestoreService';
 
 type AuthMode = 'login' | 'register' | 'forgot';
-type ForgotMethod = 'email' | 'phone';
-type ForgotStep =
-  | 'email'
-  | 'email_sent'
-  | 'email_confirm_info'
-  | 'phone'
-  | 'otp'
-  | 'new_pin';
-
-export interface EmailResetState {
-  stage: 'verified' | 'needs_info' | 'error';
-  role?: UserRole;
-  phone?: string;
-  email?: string;
-  error?: string | null;
-}
-
-export const EMAIL_RESET_STORAGE_KEY = 'cmc_email_reset_pending';
+type ForgotStep = 'phone' | 'otp' | 'new_pin';
 
 interface AuthModalProps {
   open: boolean;
@@ -61,16 +32,12 @@ interface AuthModalProps {
   lang: Language;
   loading: boolean;
   error: string | null;
-  emailResetState?: EmailResetState | null;
-  onClearEmailReset?: () => void;
-  onCompleteEmailLink?: (role: UserRole, phone: string, email: string) => Promise<void>;
   onClose: () => void;
   onTutorLogin: (phone: string, pin: string) => Promise<void>;
   onTutorRegister: (params: {
     phone: string;
     pin: string;
     name: string;
-    email?: string;
     year: string;
     batch: string;
     course: string;
@@ -82,7 +49,6 @@ interface AuthModalProps {
     phone: string;
     pin: string;
     name: string;
-    email?: string;
   }) => Promise<void>;
   onResetPin: (role: UserRole, phone: string, newPin: string) => Promise<void>;
   sessions?: string[];
@@ -94,9 +60,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   lang,
   loading,
   error,
-  emailResetState,
-  onClearEmailReset,
-  onCompleteEmailLink,
   onClose,
   onTutorLogin,
   onTutorRegister,
@@ -108,14 +71,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const bn = lang === 'bn';
   const [role, setRole] = useState<UserRole>(defaultRole);
   const [mode, setMode] = useState<AuthMode>('login');
-  const [forgotMethod, setForgotMethod] = useState<ForgotMethod>('email');
-  const [forgotStep, setForgotStep] = useState<ForgotStep>('email');
-  const [verifiedVia, setVerifiedVia] = useState<ForgotMethod>('email');
+  const [forgotStep, setForgotStep] = useState<ForgotStep>('phone');
 
   const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
-  const [maskedSentEmail, setMaskedSentEmail] = useState('');
-  const [resendCooldown, setResendCooldown] = useState(0);
   const [pin, setPin] = useState('');
   const [otp, setOtp] = useState('');
   const [name, setName] = useState('');
@@ -143,50 +101,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const t = window.setInterval(() => {
-      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => window.clearInterval(t);
-  }, [resendCooldown]);
-
-  useEffect(() => {
-    if (!open || !emailResetState) return;
-    if (emailResetState.role) setRole(emailResetState.role);
-    if (emailResetState.phone) setPhone(emailResetState.phone);
-    if (emailResetState.email) setEmail(emailResetState.email);
-    setMode('forgot');
-    setForgotMethod('email');
-    if (emailResetState.stage === 'verified') {
-      setVerifiedVia('email');
-      setForgotStep('new_pin');
-      setPin('');
-      setLocalError(null);
-    } else if (emailResetState.stage === 'needs_info') {
-      setForgotStep('email_confirm_info');
-      setLocalError(emailResetState.error ?? null);
-    } else {
-      setForgotStep('email');
-      setLocalError(emailResetState.error ?? null);
-    }
-  }, [open, emailResetState]);
-
-  useEffect(() => {
     if (open) {
-      if (!emailResetState) {
-        setRole(defaultRole);
-        setLocalError(null);
-      }
+      setRole(defaultRole);
+      setLocalError(null);
     } else {
       setPin('');
       setOtp('');
       setMode('login');
-      setForgotMethod('email');
-      setForgotStep('email');
+      setForgotStep('phone');
       setLocalError(null);
       clearRecaptcha();
     }
-  }, [open, defaultRole, emailResetState]);
+  }, [open, defaultRole]);
 
   useEffect(() => {
     return () => clearRecaptcha();
@@ -199,39 +125,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setPin('');
         setOtp('');
         setMode('login');
-        setForgotMethod('email');
-        setForgotStep('email');
+        setForgotStep('phone');
         setLocalError(null);
         clearRecaptcha();
-        onClearEmailReset?.();
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose, onClearEmailReset]);
+  }, [open, onClose]);
 
   const handleClose = () => {
     setPin('');
     setOtp('');
     setMode('login');
-    setForgotMethod('email');
-    setForgotStep('email');
+    setForgotStep('phone');
     setLocalError(null);
     clearRecaptcha();
-    onClearEmailReset?.();
     onClose();
   };
 
   const switchToLogin = () => {
     setMode('login');
-    setForgotMethod('email');
-    setForgotStep('email');
+    setForgotStep('phone');
     setPin('');
     setOtp('');
     setLocalError(null);
     clearRecaptcha();
-    onClearEmailReset?.();
   };
 
   if (!open) return null;
@@ -239,58 +159,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const displayError = localError || error;
   const isBusy = loading || resetBusy;
 
-  const mapEmailAuthError = (err: unknown): string => {
-    const code = (err as { code?: string })?.code ?? '';
-    const host = typeof window !== 'undefined' ? window.location.hostname : '';
-    if (code === 'auth/operation-not-allowed') {
-      return bn
-        ? 'ইমেইল ভেরিফিকেশন এখনো চালু নেই। Firebase Console → Authentication → Sign-in method → Email/Password থেকে "Email link (passwordless sign-in)" চালু করুন।'
-        : 'Email link verification is not enabled yet. In Firebase Console → Authentication → Sign-in method → Email/Password, enable "Email link (passwordless sign-in)".';
-    }
-    if (
-      code === 'auth/unauthorized-continue-uri' ||
-      code === 'auth/invalid-continue-uri' ||
-      code === 'auth/missing-continue-uri' ||
-      code === 'auth/unauthorized-domain'
-    ) {
-      return bn
-        ? `এই ডোমেইন (${host}) Firebase Authorized domains-এ যুক্ত নেই। Authentication → Settings → Authorized domains-এ "${host}" যোগ করুন।`
-        : `This domain (${host}) is not in Firebase Authorized domains. Add "${host}" under Authentication → Settings → Authorized domains.`;
-    }
-    if (code === 'auth/invalid-email') {
-      return bn ? 'সঠিক ইমেইল এড্রেস দিন।' : 'Enter a valid email address.';
-    }
-    if (code === 'auth/too-many-requests' || code === 'auth/quota-exceeded') {
-      return bn
-        ? 'অনেকবার ইমেইল পাঠানো হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।'
-        : 'Too many email requests. Please try again later.';
-    }
-    if (code === 'auth/expired-action-code' || code === 'auth/invalid-action-code') {
-      return bn
-        ? 'ভেরিফিকেশন লিংকটির মেয়াদ শেষ হয়ে গেছে বা আগে ব্যবহৃত হয়েছে। নতুন লিংক পাঠান।'
-        : 'This verification link is invalid or expired. Please request a new link.';
-    }
-    if (code === 'auth/network-request-failed') {
-      return bn
-        ? 'নেটওয়ার্ক সমস্যার কারণে ইমেইল পাঠানো যায়নি। আবার চেষ্টা করুন।'
-        : 'Network error while sending email. Please try again.';
-    }
-    return bn
-      ? 'ইমেইল ভেরিফিকেশন পাঠানো যায়নি। আবার চেষ্টা করুন।'
-      : 'Could not send verification email. Please try again.';
-  };
-
   const mapPhoneAuthError = (err: unknown): string => {
     const code = (err as { code?: string })?.code ?? '';
     if (code === 'auth/operation-not-allowed') {
       return bn
-        ? 'SMS যাচাইকরণ এখনো চালু নেই। Firebase Console-এ Phone Sign-in চালু করুন।'
-        : 'SMS verification is not enabled yet. Enable Phone Sign-in in Firebase Console.';
+        ? 'SMS যাচাইকরণ এখনো চালু নেই। পিন রিসেটের জন্য অ্যাডমিনের সাথে যোগাযোগ করুন।'
+        : 'SMS verification is not enabled yet. Contact the admin to reset your PIN.';
     }
     if (code === 'auth/billing-not-enabled') {
       return bn
-        ? 'রিয়েল SMS OTP পাঠাতে Firebase বিলিং অথবা টেস্ট ফোন নম্বর প্রয়োজন।'
-        : 'Real SMS OTP requires Firebase billing or configured test phone numbers.';
+        ? 'রিয়েল SMS OTP চালু নেই। পিন রিসেটের জন্য অ্যাডমিনের সাথে যোগাযোগ করুন।'
+        : 'SMS OTP is not active. Contact the admin to reset your PIN.';
     }
     if (code === 'auth/invalid-verification-code' || code === 'auth/code-expired') {
       return bn
@@ -346,18 +225,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-    const cleanEmail = normalizeEmail(email);
-    if (!isValidEmail(cleanEmail)) {
-      setLocalError(
-        bn
-          ? 'পিন রিকভারির জন্য সঠিক ইমেইল এড্রেস দিন।'
-          : 'Enter a valid email address for PIN recovery.'
-      );
-      return;
-    }
-
     if (role === 'guardian') {
-      await onGuardianRegister({ phone, pin, name, email: cleanEmail });
+      await onGuardianRegister({ phone, pin, name });
     } else {
       const defaultAvatar =
         gender === 'female' ? GENERATED_AVATARS[1].url : GENERATED_AVATARS[0].url;
@@ -365,7 +234,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         phone,
         pin,
         name,
-        email: cleanEmail,
         year,
         batch,
         course,
@@ -374,119 +242,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
     }
     setPin('');
-  };
-
-  const sendVerificationEmailLink = async () => {
-    setLocalError(null);
-    const normalizedPhone = normalizeBdPhone(phone);
-    const cleanEmail = normalizeEmail(email);
-
-    if (!isValidBdPhone(normalizedPhone)) {
-      setLocalError(
-        bn
-          ? 'সঠিক মোবাইল নম্বর দিন (01XXXXXXXXX)।'
-          : 'Enter a valid BD mobile number (01XXXXXXXXX).'
-      );
-      return;
-    }
-    if (!isValidEmail(cleanEmail)) {
-      setLocalError(bn ? 'সঠিক ইমেইল এড্রেস দিন।' : 'Enter a valid email address.');
-      return;
-    }
-
-    setResetBusy(true);
-    try {
-      const check = await checkEmailMatchesAccount(role, normalizedPhone, cleanEmail);
-      if (check.status !== 'ok') {
-        if (check.status === 'not_found') {
-          setLocalError(
-            bn
-              ? 'এই নম্বরে কোনো অ্যাকাউন্ট পাওয়া যায়নি।'
-              : 'No account found for this mobile number.'
-          );
-        } else if (check.status === 'no_email') {
-          setLocalError(
-            bn
-              ? 'এই অ্যাকাউন্টে এখনো কোনো ইমেইল যুক্ত নেই। Mobile OTP দিয়ে চেষ্টা করুন।'
-              : 'No email is linked to this account yet. Please use Mobile OTP.'
-          );
-        } else {
-          setLocalError(
-            bn
-              ? 'এই ইমেইলটি এই মোবাইল নম্বরের সাথে মিলছে না।'
-              : 'This email does not match the registered account.'
-          );
-        }
-        return;
-      }
-
-      const continueUrl = `${window.location.origin}/?reset=email`;
-      await sendSignInLinkToEmail(auth, cleanEmail, {
-        url: continueUrl,
-        handleCodeInApp: true,
-      });
-
-      try {
-        localStorage.setItem(
-          EMAIL_RESET_STORAGE_KEY,
-          JSON.stringify({
-            role,
-            phone: normalizedPhone,
-            email: cleanEmail,
-            ts: Date.now(),
-          })
-        );
-      } catch {
-        // Ignore storage quota errors
-      }
-
-      setMaskedSentEmail(check.maskedEmail || maskEmail(cleanEmail));
-      setResendCooldown(60);
-      setForgotStep('email_sent');
-    } catch (err) {
-      setLocalError(mapEmailAuthError(err));
-    } finally {
-      setResetBusy(false);
-    }
-  };
-
-  const handleSendEmailLink = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await sendVerificationEmailLink();
-  };
-
-  const handleConfirmEmailInfo = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLocalError(null);
-    const normalizedPhone = normalizeBdPhone(phone);
-    const cleanEmail = normalizeEmail(email);
-
-    if (!isValidBdPhone(normalizedPhone)) {
-      setLocalError(
-        bn
-          ? 'সঠিক মোবাইল নম্বর দিন (01XXXXXXXXX)।'
-          : 'Enter a valid BD mobile number (01XXXXXXXXX).'
-      );
-      return;
-    }
-    if (!isValidEmail(cleanEmail)) {
-      setLocalError(bn ? 'সঠিক ইমেইল এড্রেস দিন।' : 'Enter a valid email address.');
-      return;
-    }
-
-    if (!onCompleteEmailLink) {
-      setForgotStep('email');
-      return;
-    }
-
-    setResetBusy(true);
-    try {
-      await onCompleteEmailLink(role, normalizedPhone, cleanEmail);
-    } catch (err) {
-      setLocalError(mapEmailAuthError(err));
-    } finally {
-      setResetBusy(false);
-    }
   };
 
   const handleSendOtp = async (e: React.FormEvent) => {
@@ -555,7 +310,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setLocalError(bn ? 'মোবাইল নম্বর মেলেনি।' : 'Verified phone number does not match.');
         return;
       }
-      setVerifiedVia('phone');
       setPin('');
       setForgotStep('new_pin');
     } catch (err) {
@@ -579,24 +333,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       await onResetPin(role, phone, pin);
       setPin('');
       setOtp('');
-      setForgotMethod('email');
-      setForgotStep('email');
+      setForgotStep('phone');
       setMode('login');
       clearRecaptcha();
-      try {
-        localStorage.removeItem(EMAIL_RESET_STORAGE_KEY);
-      } catch {
-        // Ignore
-      }
-      onClearEmailReset?.();
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (msg === 'PHONE_NOT_VERIFIED' || msg === 'EMAIL_OR_PHONE_NOT_VERIFIED') {
-        setForgotStep(verifiedVia === 'email' ? 'email' : 'phone');
+        setForgotStep('phone');
         setLocalError(
           bn
-            ? 'যাচাইকরণের মেয়াদ শেষ হয়েছে। আবার ভেরিফাই করুন।'
-            : 'Verification expired. Please verify your email or mobile again.'
+            ? 'যাচাইকরণের মেয়াদ শেষ হয়েছে। আবার মোবাইল যাচাই করুন।'
+            : 'Verification expired. Please verify your mobile again.'
         );
       } else {
         setLocalError(bn ? 'পিন পরিবর্তন করা যায়নি।' : 'Could not reset PIN. Please try again.');
@@ -608,19 +355,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const subtitleText =
     mode === 'forgot'
-      ? forgotStep === 'email'
-        ? bn
-          ? 'নিবন্ধিত ইমেইলে আসল ভেরিফিকেশন লিংক পাঠানো হবে।'
-          : 'We will send a real verification link to your registered email.'
-        : forgotStep === 'email_sent'
-        ? bn
-          ? 'ইমেইল ইনবক্স খুলে ভেরিফিকেশন লিংকে ক্লিক করুন।'
-          : 'Open your inbox and click the verification link.'
-        : forgotStep === 'email_confirm_info'
-        ? bn
-          ? 'যাচাই সম্পন্ন করতে মোবাইল ও ইমেইল নিশ্চিত করুন।'
-          : 'Confirm your mobile number and email to complete verification.'
-        : forgotStep === 'phone'
+      ? forgotStep === 'phone'
         ? bn
           ? 'নিবন্ধিত মোবাইল নম্বর দিয়ে যাচাই করুন।'
           : 'Verify your registered mobile number.'
@@ -797,30 +532,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
-              {mode === 'register' && (
-                <div className="space-y-1">
-                  <label htmlFor="auth-email" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
-                    {bn ? 'ইমেইল এড্রেস (পিন রিকভারি) *' : 'Email Address (for PIN recovery) *'}
-                  </label>
-                  <div className="relative">
-                    <Mail
-                      className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="auth-email"
-                      type="email"
-                      inputMode="email"
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@gmail.com"
-                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                    />
-                  </div>
-                </div>
-              )}
-
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="auth-pin" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
@@ -831,8 +542,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       type="button"
                       onClick={() => {
                         setMode('forgot');
-                        setForgotMethod('email');
-                        setForgotStep('email');
+                        setForgotStep('phone');
                         setPin('');
                         setOtp('');
                         setLocalError(null);
@@ -865,74 +575,74 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               {mode === 'register' && role === 'tutor' && (
                 <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <label htmlFor="auth-year" className="text-xs font-medium text-[var(--text-primary)]">
-                          {bn ? 'বর্ষ' : 'Year'}
-                        </label>
-                        <select
-                          id="auth-year"
-                          value={year}
-                          onChange={(e) => setYear(e.target.value)}
-                          className="w-full min-h-[42px] px-3 py-2 rounded-xl text-base sm:text-xs font-normal glass-subtle text-[var(--text-primary)]"
-                        >
-                          {CMC_YEARS.map((y) => (
-                            <option key={y.value} value={y.value}>
-                              {bn ? y.bn : y.en}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                  <div className="space-y-1">
+                    <label htmlFor="auth-year" className="text-xs font-medium text-[var(--text-primary)]">
+                      {bn ? 'বর্ষ' : 'Year'}
+                    </label>
+                    <select
+                      id="auth-year"
+                      value={year}
+                      onChange={(e) => setYear(e.target.value)}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl text-base sm:text-xs font-normal glass-subtle text-[var(--text-primary)]"
+                    >
+                      {CMC_YEARS.map((y) => (
+                        <option key={y.value} value={y.value}>
+                          {bn ? y.bn : y.en}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                      <div className="space-y-1">
-                        <label htmlFor="auth-course" className="text-xs font-medium text-[var(--text-primary)]">
-                          {bn ? 'কোর্স' : 'Course'}
-                        </label>
-                        <select
-                          id="auth-course"
-                          value={course}
-                          onChange={(e) => setCourse(e.target.value)}
-                          className="w-full min-h-[42px] px-3 py-2 rounded-xl text-base sm:text-xs font-normal glass-subtle text-[var(--text-primary)]"
-                        >
-                          {CMC_COURSES.map((c) => (
-                            <option key={c.value} value={c.value}>
-                              {bn ? c.bn : c.en}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                  <div className="space-y-1">
+                    <label htmlFor="auth-course" className="text-xs font-medium text-[var(--text-primary)]">
+                      {bn ? 'কোর্স' : 'Course'}
+                    </label>
+                    <select
+                      id="auth-course"
+                      value={course}
+                      onChange={(e) => setCourse(e.target.value)}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl text-base sm:text-xs font-normal glass-subtle text-[var(--text-primary)]"
+                    >
+                      {CMC_COURSES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {bn ? c.bn : c.en}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                      <div className="space-y-1">
-                        <label htmlFor="auth-batch" className="text-xs font-medium text-[var(--text-primary)]">
-                          {bn ? 'সেশন' : 'Session'}
-                        </label>
-                        <select
-                          id="auth-batch"
-                          value={batch}
-                          onChange={(e) => setBatch(e.target.value)}
-                          className="filter-select w-full min-h-[42px] pl-3 py-2 rounded-xl text-base sm:text-xs font-normal font-mono-nums glass-subtle text-[var(--text-primary)] cursor-pointer"
-                        >
-                          {sessionOptions.map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                  <div className="space-y-1">
+                    <label htmlFor="auth-batch" className="text-xs font-medium text-[var(--text-primary)]">
+                      {bn ? 'সেশন' : 'Session'}
+                    </label>
+                    <select
+                      id="auth-batch"
+                      value={batch}
+                      onChange={(e) => setBatch(e.target.value)}
+                      className="filter-select w-full min-h-[42px] pl-3 py-2 rounded-xl text-base sm:text-xs font-normal font-mono-nums glass-subtle text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {sessionOptions.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                      <div className="space-y-1">
-                        <label htmlFor="auth-gender" className="text-xs font-medium text-[var(--text-primary)]">
-                          {bn ? 'লিঙ্গ' : 'Gender'}
-                        </label>
-                        <select
-                          id="auth-gender"
-                          value={gender}
-                          onChange={(e) => setGender(e.target.value as Gender)}
-                          className="w-full min-h-[42px] px-3 py-2 rounded-xl text-base sm:text-xs font-normal glass-subtle text-[var(--text-primary)]"
-                        >
-                          <option value="male">{bn ? 'পুরুষ' : 'Male'}</option>
-                          <option value="female">{bn ? 'মহিলা' : 'Female'}</option>
-                        </select>
-                      </div>
+                  <div className="space-y-1">
+                    <label htmlFor="auth-gender" className="text-xs font-medium text-[var(--text-primary)]">
+                      {bn ? 'লিঙ্গ' : 'Gender'}
+                    </label>
+                    <select
+                      id="auth-gender"
+                      value={gender}
+                      onChange={(e) => setGender(e.target.value as Gender)}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl text-base sm:text-xs font-normal glass-subtle text-[var(--text-primary)]"
+                    >
+                      <option value="male">{bn ? 'পুরুষ' : 'Male'}</option>
+                      <option value="female">{bn ? 'মহিলা' : 'Female'}</option>
+                    </select>
+                  </div>
                 </div>
               )}
 
@@ -964,195 +674,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </>
         ) : (
           <div className="space-y-3.5">
-            {forgotStep !== 'new_pin' && forgotStep !== 'email_confirm_info' && (
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl glass-subtle">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setForgotMethod('email');
-                    setForgotStep('email');
-                    setLocalError(null);
-                    clearRecaptcha();
-                  }}
-                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium cursor-pointer transition-all ${
-                    forgotMethod === 'email'
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--text-secondary)]'
-                  }`}
-                >
-                  <Mail className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{bn ? 'ইমেইল' : 'Email'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setForgotMethod('phone');
-                    setForgotStep('phone');
-                    setLocalError(null);
-                  }}
-                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium cursor-pointer transition-all ${
-                    forgotMethod === 'phone'
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--text-secondary)]'
-                  }`}
-                >
-                  <Phone className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{bn ? 'মোবাইল OTP' : 'Mobile OTP'}</span>
-                </button>
-              </div>
-            )}
-
-            {forgotStep === 'email' && (
-              <form onSubmit={handleSendEmailLink} className="space-y-3.5">
-                <div className="space-y-1">
-                  <label htmlFor="forgot-email-phone" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
-                    {bn ? 'নিবন্ধিত মোবাইল নম্বর *' : 'Registered Mobile Number *'}
-                  </label>
-                  <div className="relative">
-                    <Phone
-                      className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="forgot-email-phone"
-                      type="tel"
-                      inputMode="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="017XXXXXXXX"
-                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="forgot-email" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
-                    {bn ? 'নিবন্ধিত ইমেইল এড্রেস *' : 'Registered Email Address *'}
-                  </label>
-                  <div className="relative">
-                    <Mail
-                      className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="forgot-email"
-                      type="email"
-                      inputMode="email"
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@gmail.com"
-                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                    />
-                  </div>
-                </div>
-
-                {displayError && (
-                  <p className="text-xs sm:text-sm text-red-800 bg-red-50/80 border border-red-300/70 rounded-xl px-3.5 py-2.5">
-                    {displayError}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isBusy}
-                  className="btn-glass-primary w-full min-h-[46px] py-3 px-4 rounded-2xl text-sm font-medium disabled:opacity-60 cursor-pointer"
-                >
-                  {isBusy
-                    ? '...'
-                    : bn
-                    ? 'ভেরিফিকেশন ইমেইল পাঠান'
-                    : 'Send Verification Email'}
-                </button>
-              </form>
-            )}
-
-            {forgotStep === 'email_sent' && (
-              <div className="space-y-3.5">
-                <div className="glass-subtle rounded-2xl p-4 space-y-2 text-center">
-                  <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center mx-auto">
-                    <MailCheck className="w-5 h-5" aria-hidden="true" />
-                  </div>
-                  <p className="text-sm font-semibold text-[var(--text-primary)]">
-                    {bn ? 'ভেরিফিকেশন লিংক পাঠানো হয়েছে!' : 'Verification link sent!'}
-                  </p>
-                  <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-                    {bn
-                      ? `${maskedSentEmail} ইনবক্স চেক করুন এবং লিংকে ক্লিক করে নতুন ৪ সংখ্যার পিন সেট করুন। না পেলে Spam/Junk ফোল্ডার দেখুন।`
-                      : `Check ${maskedSentEmail} and click the verification link to set your new 4-digit PIN. Check Spam/Junk if not in Inbox.`}
-                  </p>
-                </div>
-
-                {displayError && (
-                  <p className="text-xs sm:text-sm text-red-800 bg-red-50/80 border border-red-300/70 rounded-xl px-3.5 py-2.5">
-                    {displayError}
-                  </p>
-                )}
-
-                <button
-                  type="button"
-                  disabled={isBusy || resendCooldown > 0}
-                  onClick={() => void sendVerificationEmailLink()}
-                  className="btn-glass-3d w-full min-h-[44px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-medium text-[var(--text-primary)] disabled:opacity-60 cursor-pointer"
-                >
-                  {resendCooldown > 0
-                    ? bn
-                      ? `আবার পাঠান (${resendCooldown}s)`
-                      : `Resend in ${resendCooldown}s`
-                    : bn
-                    ? 'ইমেইল আবার পাঠান'
-                    : 'Resend Verification Email'}
-                </button>
-              </div>
-            )}
-
-            {forgotStep === 'email_confirm_info' && (
-              <form onSubmit={handleConfirmEmailInfo} className="space-y-3.5">
-                <div className="space-y-1">
-                  <label htmlFor="confirm-email-phone" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
-                    {bn ? 'নিবন্ধিত মোবাইল নম্বর *' : 'Registered Mobile Number *'}
-                  </label>
-                  <input
-                    id="confirm-email-phone"
-                    type="tel"
-                    inputMode="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="017XXXXXXXX"
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="confirm-email-addr" className="text-xs sm:text-sm font-medium text-[var(--text-primary)]">
-                    {bn ? 'ইমেইল এড্রেস *' : 'Email Address *'}
-                  </label>
-                  <input
-                    id="confirm-email-addr"
-                    type="email"
-                    inputMode="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@gmail.com"
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                  />
-                </div>
-
-                {displayError && (
-                  <p className="text-xs sm:text-sm text-red-800 bg-red-50/80 border border-red-300/70 rounded-xl px-3.5 py-2.5">
-                    {displayError}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isBusy}
-                  className="btn-glass-primary w-full min-h-[46px] py-3 px-4 rounded-2xl text-sm font-medium disabled:opacity-60 cursor-pointer"
-                >
-                  {isBusy ? '...' : bn ? 'ইমেইল যাচাই সম্পন্ন করুন' : 'Complete Email Verification'}
-                </button>
-              </form>
-            )}
-
             {forgotStep === 'phone' && (
               <form onSubmit={handleSendOtp} className="space-y-3.5">
                 <div className="space-y-1">
@@ -1189,6 +710,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 >
                   {isBusy ? '...' : bn ? 'OTP পাঠান' : 'Send OTP'}
                 </button>
+                <p className="text-[11px] text-center text-[var(--text-muted)]">
+                  {bn
+                    ? 'SMS OTP না পেলে অ্যাডমিনের মাধ্যমে পিন রিসেট করে নিন।'
+                    : 'If SMS OTP is unavailable, ask the admin to reset your PIN.'}
+                </p>
               </form>
             )}
 
@@ -1230,15 +756,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <form onSubmit={handleSetNewPin} className="space-y-3.5">
                 <div className="flex items-center gap-2 text-xs sm:text-sm font-medium text-[var(--accent)] glass-subtle rounded-xl px-3.5 py-2.5">
                   <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    {verifiedVia === 'email'
-                      ? bn
-                        ? 'ইমেইল এড্রেস যাচাই হয়েছে'
-                        : 'Email address verified'
-                      : bn
-                      ? 'মোবাইল নম্বর যাচাই হয়েছে'
-                      : 'Mobile number verified'}
-                  </span>
+                  <span>{bn ? 'মোবাইল নম্বর যাচাই হয়েছে' : 'Mobile number verified'}</span>
                 </div>
 
                 <div className="space-y-1">

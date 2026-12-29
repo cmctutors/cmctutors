@@ -381,7 +381,7 @@ service cloud.firestore {
     // ---- Tutor Mobile+PIN Auth (Hashed PBKDF2, Non-enumerable) ----
     match /tutor_auth/{phoneKey} {
       allow get: if isTutorPhoneKey(phoneKey);
-      allow list: if false;
+      allow list: if isAdmin();
       allow create: if isTutorPhoneKey(phoneKey)
         && isValidTutorAuth(incoming())
         && incoming().phoneKey == phoneKey
@@ -408,7 +408,7 @@ service cloud.firestore {
     // ---- Guardian Mobile+PIN Auth (Hashed PBKDF2, Non-enumerable) ----
     match /guardian_auth/{phoneKey} {
       allow get: if isGuardianPhoneKey(phoneKey);
-      allow list: if false;
+      allow list: if isAdmin();
       allow create: if isGuardianPhoneKey(phoneKey)
         && isValidGuardianAuth(incoming())
         && incoming().phoneKey == phoneKey
@@ -581,8 +581,8 @@ service cloud.firestore {
 
     // ---- Guardian Notifications (Live updates when a tutor applies) ----
     match /guardian_notifications/{phoneKey}/items/{notificationId} {
-      allow get: if isGuardianPhoneKey(phoneKey) && isValidId(notificationId);
-      allow list: if isGuardianPhoneKey(phoneKey);
+      allow get: if isAdmin() || (isGuardianPhoneKey(phoneKey) && isValidId(notificationId));
+      allow list: if isAdmin() || isGuardianPhoneKey(phoneKey);
       allow create: if isGuardianPhoneKey(phoneKey) && isValidId(notificationId)
         && isValidGuardianNotification(incoming())
         && incoming().id == notificationId
@@ -595,7 +595,7 @@ service cloud.firestore {
         && incoming().guardianPhoneKey == existing().guardianPhoneKey
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
-      allow delete: if isGuardianPhoneKey(phoneKey) && isValidId(notificationId);
+      allow delete: if isAdmin() || (isGuardianPhoneKey(phoneKey) && isValidId(notificationId));
     }
 
     // ---- Tutor's Own Applications (Scoped by private tutorId) ----
@@ -677,6 +677,14 @@ service cloud.firestore {
         )
       );
       allow delete: if isAdmin() && isValidId(applicationId);
+    }
+
+    // ---- Admin-Only Collection Group Access (Full Backup & Clear-All Tools) ----
+    match /{path=**}/posts/{docId} {
+      allow read, delete: if isAdmin();
+    }
+    match /{path=**}/items/{docId} {
+      allow read, delete: if isAdmin();
     }
   }
 }

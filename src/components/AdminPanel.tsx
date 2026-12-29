@@ -54,7 +54,12 @@ import {
   DetectedLocation,
   formatCoordinates,
 } from '../utils/location';
-import { fetchGuardianTuitionForAdmin, fetchTutorDocument } from '../lib/firestoreService';
+import {
+  AdminAccountSummary,
+  ClearFirebaseTargets,
+  fetchGuardianTuitionForAdmin,
+  fetchTutorDocument,
+} from '../lib/firestoreService';
 import { ShareLinkBar } from './ShareLinkBar';
 import {
   AdminEditAppModal,
@@ -62,6 +67,8 @@ import {
   AdminEditTutorModal,
 } from './AdminEditModals';
 import { AdminContentEditor } from './AdminContentEditor';
+import { AdminDataTools } from './AdminDataTools';
+import { DEFAULT_SITE_CONTENT } from '../i18n/SiteContentContext';
 
 interface AdminPanelProps {
   lang: Language;
@@ -125,6 +132,16 @@ interface AdminPanelProps {
   content?: SiteContent | null;
   onSaveContent?: (content: SiteContent) => Promise<void>;
   onPushAllConfig?: (catalog: SiteCatalog, content: SiteContent) => Promise<void>;
+  accounts?: AdminAccountSummary[];
+  onResetAccountPin?: (
+    role: 'tutor' | 'guardian',
+    phoneKey: string,
+    phone: string,
+    newPin: string
+  ) => Promise<void>;
+  onDeleteAccount?: (role: 'tutor' | 'guardian', phoneKey: string) => Promise<void>;
+  onExportAllData?: () => Promise<Record<string, unknown>>;
+  onClearData?: (targets: ClearFirebaseTargets) => Promise<{ deletedCount: number }>;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -155,13 +172,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   content = null,
   onSaveContent,
   onPushAllConfig,
+  accounts = [],
+  onResetAccountPin,
+  onDeleteAccount,
+  onExportAllData,
+  onClearData,
 }) => {
   const t = useSiteCopy(lang);
   const bn = lang === 'bn';
   const activeCatalog: SiteCatalog = catalog ?? DEFAULT_SITE_CATALOG;
-  const [tab, setTab] = useState<'tutors' | 'tuitions' | 'post' | 'apps' | 'settings' | 'content'>(
-    'tutors'
-  );
+  const [tab, setTab] = useState<
+    'tutors' | 'tuitions' | 'post' | 'apps' | 'settings' | 'content' | 'data'
+  >('tutors');
   const [search, setSearch] = useState('');
   const [inspectDoc, setInspectDoc] = useState<{ tutor: TutorProfile; doc: TutorDocument } | null>(null);
   const [inspectTuition, setInspectTuition] = useState<GuardianTuitionRecord | null>(null);
@@ -496,6 +518,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               { id: 'apps', label: `${t.admin.tabApps} (${applications.length})` },
               { id: 'settings', label: bn ? 'সেটিংস ও সেশন' : 'Options' },
               { id: 'content', label: bn ? 'টেক্সট' : 'Text' },
+              { id: 'data', label: bn ? `ডেটা (${accounts.length})` : `Data (${accounts.length})` },
             ] as const
           ).map((item) => (
             <button
@@ -1216,6 +1239,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           onPushAll={onPushAllConfig}
         />
       )}
+
+      {tab === 'data' &&
+        onPushAllConfig &&
+        onResetAccountPin &&
+        onDeleteAccount &&
+        onExportAllData &&
+        onClearData && (
+          <AdminDataTools
+            lang={lang}
+            accounts={accounts}
+            catalog={draftCatalog}
+            content={content}
+            defaultContent={DEFAULT_SITE_CONTENT}
+            onResetAccountPin={onResetAccountPin}
+            onDeleteAccount={onDeleteAccount}
+            onPushAllConfig={onPushAllConfig}
+            onExportAllData={onExportAllData}
+            onClearData={onClearData}
+          />
+        )}
 
       {/* Admin Full Tuition Data Modal */}
       {inspectTuition && (

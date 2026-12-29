@@ -1,7 +1,9 @@
 import {
   collection,
+  collectionGroup,
   deleteDoc,
   doc,
+  DocumentReference,
   getDoc,
   getDocs,
   limit,
@@ -1466,4 +1468,216 @@ export async function pushAllConfigToFirebase(
     handleFirestoreError(error, OperationType.WRITE, 'site_config/batch');
   }
 }
+
+export interface AdminAccountSummary {
+  role: 'tutor' | 'guardian';
+  phoneKey: string;
+  name: string;
+  tutorId?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export async function fetchAllAccountsAdmin(): Promise<AdminAccountSummary[]> {
+  try {
+    const [tutorSnap, guardianSnap] = await Promise.all([
+      getDocs(query(collection(db, 'tutor_auth'), limit(500))),
+      getDocs(query(collection(db, 'guardian_auth'), limit(500))),
+    ]);
+    const accounts: AdminAccountSummary[] = [];
+    for (const d of tutorSnap.docs) {
+      const data = d.data() as Partial<TutorAuthRecord>;
+      accounts.push({
+        role: 'tutor',
+        phoneKey: data.phoneKey || d.id,
+        name: data.name || 'Unnamed Tutor',
+        tutorId: data.tutorId,
+        createdAtMs: toMillis(data.createdAt),
+        updatedAtMs: toMillis(data.updatedAt),
+      });
+    }
+    for (const d of guardianSnap.docs) {
+      const data = d.data() as Partial<GuardianAuthRecord>;
+      accounts.push({
+        role: 'guardian',
+        phoneKey: data.phoneKey || d.id,
+        name: data.name || 'Unnamed Guardian',
+        createdAtMs: toMillis(data.createdAt),
+        updatedAtMs: toMillis(data.updatedAt),
+      });
+    }
+    return accounts.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'tutor_auth/guardian_auth');
+  }
+}
+
+export async function resetAccountPinAdmin(
+  role: 'tutor' | 'guardian',
+  phoneKey: string,
+  phone: string,
+  newPin: string
+): Promise<void> {
+  if (!isValidBdPhone(phone)) {
+    throw new Error('INVALID_PHONE');
+  }
+  if (!isValidPin(newPin)) {
+    throw new Error('INVALID_PIN');
+  }
+  const normalizedPhone = normalizeBdPhone(phone);
+  const derivedKey = await computePhoneKey(normalizedPhone, role === 'tutor' ? 't' : 'g');
+  if (derivedKey !== phoneKey) {
+    throw new Error('PHONE_MISMATCH');
+  }
+  const salt = generateSalt();
+  const pinHash = await derivePinHash(normalizedPhone, newPin, salt);
+  const colName = role === 'tutor' ? 'tutor_auth' : 'guardian_auth';
+  try {
+    await updateDoc(doc(db, colName, phoneKey), {
+      salt,
+      pinHash,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${colName}/${phoneKey}`);
+  }
+}
+
+export async function deleteAccountAdmin(
+  role: 'tutor' | 'guardian',
+  phoneKey: string
+): Promise<void> {
+  const colName = role === 'tutor' ? 'tutor_auth' : 'guardian_auth';
+  try {
+    await deleteDoc(doc(db, colName, phoneKey));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${colName}/${phoneKey}`);
+  }
+}
+
+export interface ClearFirebaseTargets {
+  tutors: boolean;
+  tuitions: boolean;
+  applications: boolean;
+  notifications: boolean;
+  accounts: boolean;
+  siteConfig: boolean;
+}
+
+async function deleteRefsInBatches(refs: DocumentReference[]): Promise<number> {
+  let deleted = 0;
+  for (let i = 0; i < refs.length; i += 400) {
+    const chunk = refs.slice(i, i + 400);
+    const batch = writeBatch(db);
+    for (const ref of chunk) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+    deleted += chunk.length;
+  }
+  return deleted;
+}
+
+export async function clearFirebaseDataAdmin(
+  targets: ClearFirebaseTargets
+): Promise<{ deletedCount: number }> {
+  const refsToDelete: DocumentReference[] = [];
+  try {
+    if (targets.tutors) {
+      const [tSnap, dSnap] = await Promise.all([
+        getDocs(query(collection(db, 'tutors'), limit(500))),
+        getDocs(query(collection(db, 'tutor_documents'), limit(500))),
+      ]);
+      tSnap.docs.forEach((d) => refsToDelete.push(d.ref));
+      dSnap.docs.forEach((d) => refsToDelete.push(d.ref));
+    }
+
+    if (targets.tuitions) {
+      const [pubSnap, privSnap] = await Promise.all([
+        getDocs(query(collection(db, 'tuitions'), limit(500))),
+        getDocs(query(collectionGroup(db, 'posts'), limit(1000))),
+      ]);
+      pubSnap.docs.forEach((d) => refsToDelete.push(d.ref));
+      privSnap.docs.forEach((d) => {
+        if (d.ref.path.startsWith('guardian_tuitions/')) {
+          refsToDelete.push(d.ref);
+        }
+      });
+    }
+
+    if (targets.applications || targets.notifications) {
+      const itemsSnap = await getDocs(query(collectionGroup(db, 'items'), limit(2000)));
+      if (targets.applications) {
+        const masterSnap = await getDocs(query(collection(db, 'applications'), limit(500)));
+        masterSnap.docs.forEach((d) => refsToDelete.push(d.ref));
+      }
+      for (const d of itemsSnap.docs) {
+        const p = d.ref.path;
+        if (
+          targets.applications &&
+          (p.startsWith('guardian_applications/') || p.startsWith('tutor_applications/'))
+        ) {
+          refsToDelete.push(d.ref);
+        } else if (targets.notifications && p.startsWith('guardian_notifications/')) {
+          refsToDelete.push(d.ref);
+        }
+      }
+    }
+
+    if (targets.accounts) {
+      const [taSnap, gaSnap] = await Promise.all([
+        getDocs(query(collection(db, 'tutor_auth'), limit(500))),
+        getDocs(query(collection(db, 'guardian_auth'), limit(500))),
+      ]);
+      taSnap.docs.forEach((d) => refsToDelete.push(d.ref));
+      gaSnap.docs.forEach((d) => refsToDelete.push(d.ref));
+    }
+
+    if (targets.siteConfig) {
+      const cfgSnap = await getDocs(query(collection(db, 'site_config'), limit(50)));
+      cfgSnap.docs.forEach((d) => refsToDelete.push(d.ref));
+    }
+
+    const deletedCount = await deleteRefsInBatches(refsToDelete);
+    return { deletedCount };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'admin_clear_firebase');
+  }
+}
+
+export async function exportAllFirebaseDataAdmin(): Promise<Record<string, unknown>> {
+  try {
+    const [tutors, tuitions, applications, accounts, catalogRes, contentRes, privTuitionsSnap] =
+      await Promise.all([
+        fetchAllTutorsAdmin(),
+        fetchAllTuitionsAdmin(),
+        fetchAllApplicationsAdmin(),
+        fetchAllAccountsAdmin(),
+        fetchSiteCatalogWithMeta(),
+        fetchSiteContentWithMeta(),
+        getDocs(query(collectionGroup(db, 'posts'), limit(500))),
+      ]);
+    const guardianTuitions = privTuitionsSnap.docs
+      .filter((d) => d.ref.path.startsWith('guardian_tuitions/'))
+      .map((d) => ({ id: d.id, path: d.ref.path, ...d.data() }));
+
+    return {
+      exportedAt: new Date().toISOString(),
+      tutors,
+      tuitions,
+      guardianTuitions,
+      applications,
+      accounts,
+      siteConfig: {
+        catalog: catalogRes.catalog,
+        catalogExists: catalogRes.exists,
+        content: contentRes.content,
+        contentExists: contentRes.exists,
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'admin_export_firebase');
+  }
+}
+
 
