@@ -24,8 +24,21 @@ export const CHATTOGRAM_AREA_COORDS: AreaCoordinate[] = [
 export interface DetectedLocation {
   lat: number;
   lng: number;
+  accuracyMeters: number | null;
   nearestArea: string | null;
+  distanceKm: number | null;
+  capturedAtMs: number;
+  capturedAtIso: string;
 }
+
+export type LocationPermissionStatus = 'granted' | 'denied' | 'unavailable';
+
+export interface LocationRequestResult {
+  location: DetectedLocation | null;
+  status: LocationPermissionStatus;
+}
+
+const LOCATION_STORAGE_KEY = 'cmc_user_location_v1';
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -37,12 +50,14 @@ function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): nu
   return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-export function findNearestChattogramArea(
+export function findNearestChattogramAreaWithDistance(
   lat: number,
   lng: number,
-  maxDistanceKm = 20
-): string | null {
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  maxDistanceKm = 25
+): { area: string | null; distanceKm: number | null } {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return { area: null, distanceKm: null };
+  }
   let bestArea: string | null = null;
   let bestDist = Infinity;
 
@@ -54,33 +69,131 @@ export function findNearestChattogramArea(
     }
   }
 
-  return bestDist <= maxDistanceKm ? bestArea : null;
+  if (bestDist <= maxDistanceKm) {
+    return {
+      area: bestArea,
+      distanceKm: Math.round(bestDist * 10) / 10,
+    };
+  }
+  return { area: null, distanceKm: null };
 }
 
-export function requestBrowserLocation(): Promise<DetectedLocation | null> {
+export function findNearestChattogramArea(
+  lat: number,
+  lng: number,
+  maxDistanceKm = 25
+): string | null {
+  return findNearestChattogramAreaWithDistance(lat, lng, maxDistanceKm).area;
+}
+
+export function loadSavedLocation(): DetectedLocation | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw =
+      localStorage.getItem(LOCATION_STORAGE_KEY) || sessionStorage.getItem('cmc_user_location');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DetectedLocation>;
+    if (typeof parsed.lat !== 'number' || typeof parsed.lng !== 'number') return null;
+    const nearest = findNearestChattogramAreaWithDistance(parsed.lat, parsed.lng);
+    const ts = typeof parsed.capturedAtMs === 'number' ? parsed.capturedAtMs : Date.now();
+    return {
+      lat: parsed.lat,
+      lng: parsed.lng,
+      accuracyMeters: typeof parsed.accuracyMeters === 'number' ? parsed.accuracyMeters : null,
+      nearestArea: parsed.nearestArea ?? nearest.area,
+      distanceKm: typeof parsed.distanceKm === 'number' ? parsed.distanceKm : nearest.distanceKm,
+      capturedAtMs: ts,
+      capturedAtIso:
+        typeof parsed.capturedAtIso === 'string'
+          ? parsed.capturedAtIso
+          : new Date(ts).toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveDetectedLocation(loc: DetectedLocation): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(LOCATION_STORAGE_KEY, JSON.stringify(loc));
+    sessionStorage.setItem('cmc_user_location', JSON.stringify(loc));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function buildGoogleMapsUrl(lat?: number | null, lng?: number | null): string {
+  if (
+    typeof lat !== 'number' ||
+    typeof lng !== 'number' ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    (lat === 0 && lng === 0)
+  ) {
+    return '';
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lat},${lng}`)}`;
+}
+
+export function formatCoordinates(lat?: number | null, lng?: number | null): string {
+  if (
+    typeof lat !== 'number' ||
+    typeof lng !== 'number' ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    (lat === 0 && lng === 0)
+  ) {
+    return '';
+  }
+  return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+}
+
+export function requestBrowserLocationWithStatus(
+  highAccuracy = false
+): Promise<LocationRequestResult> {
   if (typeof window === 'undefined' || !('geolocation' in navigator)) {
-    return Promise.resolve(null);
+    return Promise.resolve({ location: null, status: 'unavailable' });
   }
 
   return new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        resolve({
+        const lat = Math.round(pos.coords.latitude * 1_000_000) / 1_000_000;
+        const lng = Math.round(pos.coords.longitude * 1_000_000) / 1_000_000;
+        const accuracyMeters = Number.isFinite(pos.coords.accuracy)
+          ? Math.min(50000, Math.max(0, Math.round(pos.coords.accuracy)))
+          : null;
+        const nearest = findNearestChattogramAreaWithDistance(lat, lng);
+        const capturedAtMs = Date.now();
+        const location: DetectedLocation = {
           lat,
           lng,
-          nearestArea: findNearestChattogramArea(lat, lng),
+          accuracyMeters,
+          nearestArea: nearest.area,
+          distanceKm: nearest.distanceKm,
+          capturedAtMs,
+          capturedAtIso: new Date(capturedAtMs).toISOString(),
+        };
+        saveDetectedLocation(location);
+        resolve({ location, status: 'granted' });
+      },
+      (err) => {
+        resolve({
+          location: null,
+          status: err?.code === err?.PERMISSION_DENIED ? 'denied' : 'unavailable',
         });
       },
-      () => {
-        resolve(null);
-      },
       {
-        enableHighAccuracy: false,
-        timeout: 10_000,
-        maximumAge: 300_000,
+        enableHighAccuracy: highAccuracy,
+        timeout: highAccuracy ? 12_000 : 10_000,
+        maximumAge: highAccuracy ? 0 : 120_000,
       }
     );
   });
+}
+
+export async function requestBrowserLocation(): Promise<DetectedLocation | null> {
+  const result = await requestBrowserLocationWithStatus(false);
+  return result.location;
 }

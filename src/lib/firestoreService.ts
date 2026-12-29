@@ -21,8 +21,11 @@ import {
   GuardianNotification,
   GuardianSession,
   GuardianTuitionRecord,
+  StudentGender,
   TuitionApplication,
   TuitionPost,
+  TuitionPostInput,
+  TuitionStatus,
   TutorAuthRecord,
   TutorDocument,
   TutorProfile,
@@ -411,26 +414,35 @@ export async function saveTutorProfileAndDocs(params: {
   birthYear: number;
   studentIdImage: string;
   nidImage: string;
+  locationNearestArea?: string;
+  locationUpdatedAtMs?: number;
 }): Promise<void> {
   const { uid } = params;
   const hasDocs = params.studentIdImage.length >= 20 && params.nidImage.length >= 20;
+  const tutorPatch: Record<string, unknown> = {
+    name: params.name.trim().slice(0, 100),
+    year: params.year.slice(0, 40),
+    batch: params.batch.trim().slice(0, 30),
+    course: params.course.slice(0, 60),
+    subjects: params.subjects.slice(0, 12),
+    experience: params.experience.trim().slice(0, 600),
+    preferredAreas: params.preferredAreas.slice(0, 10),
+    expectedSalary: Math.max(0, Math.min(100000, Math.round(params.expectedSalary))),
+    gender: params.gender,
+    bio: params.bio.trim().slice(0, 800),
+    photoUrl: params.photoUrl.slice(0, 200000),
+    hasDocuments: hasDocs,
+    updatedAt: serverTimestamp(),
+  };
+  if (params.locationNearestArea) {
+    tutorPatch.locationNearestArea = params.locationNearestArea.slice(0, 80);
+  }
+  if (typeof params.locationUpdatedAtMs === 'number' && params.locationUpdatedAtMs >= 0) {
+    tutorPatch.locationUpdatedAtMs = Math.round(params.locationUpdatedAtMs);
+  }
   try {
     const batch = writeBatch(db);
-    batch.update(doc(db, 'tutors', uid), {
-      name: params.name.trim().slice(0, 100),
-      year: params.year.slice(0, 40),
-      batch: params.batch.trim().slice(0, 30),
-      course: params.course.slice(0, 60),
-      subjects: params.subjects.slice(0, 12),
-      experience: params.experience.trim().slice(0, 600),
-      preferredAreas: params.preferredAreas.slice(0, 10),
-      expectedSalary: Math.max(0, Math.min(100000, Math.round(params.expectedSalary))),
-      gender: params.gender,
-      bio: params.bio.trim().slice(0, 800),
-      photoUrl: params.photoUrl.slice(0, 200000),
-      hasDocuments: hasDocs,
-      updatedAt: serverTimestamp(),
-    });
+    batch.update(doc(db, 'tutors', uid), tutorPatch);
     batch.set(doc(db, 'tutor_documents', uid), {
       uid,
       phone: normalizeBdPhone(params.phone).slice(0, 32),
@@ -526,24 +538,71 @@ export async function fetchAllTuitionsAdmin(): Promise<TuitionPost[]> {
   }
 }
 
-export async function createTuitionPost(params: {
-  title: string;
-  studentClass: string;
-  curriculum: string;
-  subjects: string[];
-  area: string;
-  addressHint: string;
-  daysPerWeek: number;
-  duration: string;
-  salary: number;
-  genderPreference: GenderPreference;
-  notes: string;
-  guardianPhone: string;
-  fullAddress: string;
-}): Promise<{ id: string; guardianPhoneKey: string }> {
+function buildOptionalTuitionFields(params: Partial<TuitionPostInput>) {
+  const publicExtras: Record<string, unknown> = {};
+  if (params.studentGender) {
+    publicExtras.studentGender = params.studentGender as StudentGender;
+  }
+  if (typeof params.studentSchool === 'string') {
+    publicExtras.studentSchool = params.studentSchool.trim().slice(0, 100);
+  }
+  if (typeof params.preferredTime === 'string') {
+    publicExtras.preferredTime = params.preferredTime.trim().slice(0, 80);
+  }
+  if (typeof params.salaryNegotiable === 'boolean') {
+    publicExtras.salaryNegotiable = params.salaryNegotiable;
+  }
+  if (typeof params.startDate === 'string') {
+    publicExtras.startDate = params.startDate.trim().slice(0, 40);
+  }
+  if (typeof params.numberOfStudents === 'number' && Number.isFinite(params.numberOfStudents)) {
+    publicExtras.numberOfStudents = Math.max(1, Math.min(10, Math.round(params.numberOfStudents)));
+  }
+  if (typeof params.locationNearestArea === 'string' && params.locationNearestArea.trim()) {
+    publicExtras.locationNearestArea = params.locationNearestArea.trim().slice(0, 80);
+  }
+
+  const privateExtras: Record<string, unknown> = { ...publicExtras };
+  if (typeof params.guardianName === 'string') {
+    privateExtras.guardianName = params.guardianName.trim().slice(0, 100);
+  }
+  if (typeof params.studentName === 'string') {
+    privateExtras.studentName = params.studentName.trim().slice(0, 100);
+  }
+  if (
+    typeof params.locationLat === 'number' &&
+    Number.isFinite(params.locationLat) &&
+    params.locationLat >= -90 &&
+    params.locationLat <= 90 &&
+    typeof params.locationLng === 'number' &&
+    Number.isFinite(params.locationLng) &&
+    params.locationLng >= -180 &&
+    params.locationLng <= 180
+  ) {
+    privateExtras.locationLat = Math.round(params.locationLat * 1_000_000) / 1_000_000;
+    privateExtras.locationLng = Math.round(params.locationLng * 1_000_000) / 1_000_000;
+  }
+  if (typeof params.locationAccuracy === 'number' && Number.isFinite(params.locationAccuracy)) {
+    privateExtras.locationAccuracy = Math.max(0, Math.min(50000, Math.round(params.locationAccuracy)));
+  }
+  if (
+    typeof params.locationCapturedAtMs === 'number' &&
+    Number.isFinite(params.locationCapturedAtMs) &&
+    params.locationCapturedAtMs >= 0
+  ) {
+    privateExtras.locationCapturedAtMs = Math.round(params.locationCapturedAtMs);
+  }
+
+  return { publicExtras, privateExtras };
+}
+
+export async function createTuitionPost(
+  params: TuitionPostInput
+): Promise<{ id: string; guardianPhoneKey: string }> {
   const normalizedPhone = normalizeBdPhone(params.guardianPhone);
   const guardianPhoneKey = await computePhoneKey(normalizedPhone, 'g');
   const id = `tuition_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const { publicExtras, privateExtras } = buildOptionalTuitionFields(params);
 
   const shared = {
     id,
@@ -554,9 +613,9 @@ export async function createTuitionPost(params: {
     subjects: params.subjects.slice(0, 12),
     area: params.area.slice(0, 80),
     addressHint: params.addressHint.trim().slice(0, 160),
-    daysPerWeek: Math.round(params.daysPerWeek),
+    daysPerWeek: Math.max(1, Math.min(7, Math.round(params.daysPerWeek))),
     duration: params.duration.trim().slice(0, 40) || '1.5 hours',
-    salary: Math.round(params.salary),
+    salary: Math.max(500, Math.min(200000, Math.round(params.salary))),
     genderPreference: params.genderPreference,
     notes: params.notes.trim().slice(0, 600),
     status: 'open' as const,
@@ -569,11 +628,12 @@ export async function createTuitionPost(params: {
 
   try {
     const batch = writeBatch(db);
-    // Anonymized public tuition post (no guardian phone/address/name)
-    batch.set(doc(db, 'tuitions', id), shared);
+    // Anonymized public tuition post (no guardian name, phone, student name, or exact GPS/address)
+    batch.set(doc(db, 'tuitions', id), { ...shared, ...publicExtras });
     // Guardian's private lookup copy keyed by hashed mobile number
     batch.set(doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', id), {
       ...shared,
+      ...privateExtras,
       guardianPhone: normalizedPhone.slice(0, 32),
       fullAddress: params.fullAddress.trim().slice(0, 240),
     });
@@ -581,6 +641,83 @@ export async function createTuitionPost(params: {
     return { id, guardianPhoneKey };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `tuitions/${id}`);
+  }
+}
+
+export async function updateTuitionPost(
+  tuitionId: string,
+  guardianPhoneKey: string,
+  params: TuitionPostInput
+): Promise<void> {
+  const { publicExtras, privateExtras } = buildOptionalTuitionFields(params);
+  const publicPatch = {
+    title: params.title.trim().slice(0, 140),
+    studentClass: params.studentClass.slice(0, 60),
+    curriculum: params.curriculum.slice(0, 60),
+    subjects: params.subjects.slice(0, 12),
+    area: params.area.slice(0, 80),
+    addressHint: params.addressHint.trim().slice(0, 160),
+    daysPerWeek: Math.max(1, Math.min(7, Math.round(params.daysPerWeek))),
+    duration: params.duration.trim().slice(0, 40) || '1.5 hours',
+    salary: Math.max(500, Math.min(200000, Math.round(params.salary))),
+    genderPreference: params.genderPreference,
+    notes: params.notes.trim().slice(0, 600),
+    ...publicExtras,
+    updatedAt: serverTimestamp(),
+  };
+  const privatePatch = {
+    ...publicPatch,
+    ...privateExtras,
+    guardianPhone: normalizeBdPhone(params.guardianPhone).slice(0, 32),
+    fullAddress: params.fullAddress.trim().slice(0, 240),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'tuitions', tuitionId), publicPatch);
+    batch.update(doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', tuitionId), privatePatch);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `tuitions/${tuitionId}`);
+  }
+}
+
+export async function updateTuitionStatus(
+  tuitionId: string,
+  guardianPhoneKey: string,
+  status: TuitionStatus
+): Promise<void> {
+  const patch: Record<string, unknown> = {
+    status,
+    updatedAt: serverTimestamp(),
+  };
+  if (status === 'open') {
+    patch.acceptedTutorId = '';
+    patch.contactWindowUntilMs = 0;
+    patch.contactConfirmed = false;
+  }
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'tuitions', tuitionId), patch);
+    batch.update(doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', tuitionId), patch);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `tuitions/${tuitionId}`);
+  }
+}
+
+export async function fetchGuardianTuitionForAdmin(
+  guardianPhoneKey: string,
+  tuitionId: string
+): Promise<GuardianTuitionRecord | null> {
+  try {
+    const snap = await getDoc(doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', tuitionId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as GuardianTuitionRecord;
+    return { ...data, createdAtMs: toMillis(data.createdAt) };
+  } catch (error) {
+    console.warn('Admin tuition detail fetch failed:', error);
+    return null;
   }
 }
 
@@ -655,6 +792,22 @@ export async function submitTuitionApplication(params: {
     tuitionSalary: Math.max(0, Math.min(200000, Math.round(params.tuition.salary || 0))),
     tuitionGenderPref: params.tuition.genderPreference,
     tuitionNotes: params.tuition.notes.slice(0, 600),
+    ...(params.tuition.studentGender ? { tuitionStudentGender: params.tuition.studentGender } : {}),
+    ...(params.tuition.studentSchool
+      ? { tuitionStudentSchool: params.tuition.studentSchool.slice(0, 100) }
+      : {}),
+    ...(params.tuition.preferredTime
+      ? { tuitionPreferredTime: params.tuition.preferredTime.slice(0, 80) }
+      : {}),
+    ...(typeof params.tuition.salaryNegotiable === 'boolean'
+      ? { tuitionSalaryNegotiable: params.tuition.salaryNegotiable }
+      : {}),
+    ...(params.tuition.startDate
+      ? { tuitionStartDate: params.tuition.startDate.slice(0, 40) }
+      : {}),
+    ...(typeof params.tuition.numberOfStudents === 'number'
+      ? { tuitionNumberOfStudents: Math.max(1, Math.min(10, Math.round(params.tuition.numberOfStudents))) }
+      : {}),
     message: params.message.trim().slice(0, 500),
     status: 'pending' as const,
     tutorPhoneShared: '',
@@ -806,24 +959,40 @@ export async function fetchAllApplicationsAdmin(): Promise<TuitionApplication[]>
 export async function respondToApplication(
   application: TuitionApplication,
   decision: Extract<ApplicationStatus, 'accepted' | 'declined'>,
-  guardianContact?: { phone: string; fullAddress: string }
+  guardianContact?: {
+    phone: string;
+    fullAddress: string;
+    guardianName?: string;
+    lat?: number;
+    lng?: number;
+  }
 ): Promise<void> {
   const gKey = application.guardianPhoneKey;
   try {
     let gPhone = guardianContact?.phone ?? '';
     let gAddress = guardianContact?.fullAddress ?? '';
+    let gName = guardianContact?.guardianName ?? '';
+    let gLat = guardianContact?.lat;
+    let gLng = guardianContact?.lng;
     let tPhone = '';
 
     if (decision === 'accepted') {
       const lookups: Promise<void>[] = [];
-      if (!gPhone) {
+      if (!gPhone || gLat === undefined) {
         lookups.push(
           getDoc(doc(db, 'guardian_tuitions', gKey, 'posts', application.tuitionId)).then(
             (postSnap) => {
               if (postSnap.exists()) {
                 const postData = postSnap.data() as GuardianTuitionRecord;
-                gPhone = postData.guardianPhone;
-                gAddress = postData.fullAddress;
+                gPhone = gPhone || postData.guardianPhone;
+                gAddress = gAddress || postData.fullAddress;
+                gName = gName || postData.guardianName || '';
+                if (gLat === undefined && typeof postData.locationLat === 'number') {
+                  gLat = postData.locationLat;
+                }
+                if (gLng === undefined && typeof postData.locationLng === 'number') {
+                  gLng = postData.locationLng;
+                }
               }
             }
           )
@@ -853,6 +1022,9 @@ export async function respondToApplication(
             tutorPhoneShared: tPhone,
             guardianPhoneShared: gPhone.slice(0, 32),
             guardianAddressShared: gAddress.slice(0, 240),
+            ...(gName ? { guardianNameShared: gName.slice(0, 100) } : {}),
+            ...(typeof gLat === 'number' && Number.isFinite(gLat) ? { guardianLatShared: gLat } : {}),
+            ...(typeof gLng === 'number' && Number.isFinite(gLng) ? { guardianLngShared: gLng } : {}),
             acceptedAtMs: nowMs,
             contactWindowUntilMs,
             contactConfirmed: false,

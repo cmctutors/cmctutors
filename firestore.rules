@@ -77,6 +77,7 @@ service cloud.firestore {
           'subjects', 'experience', 'preferredAreas', 'expectedSalary',
           'gender', 'bio', 'photoUrl', 'verified', 'verificationStatus',
           'hasDocuments', 'cooldownUntilMs', 'activeApplicationId',
+          'locationNearestArea', 'locationUpdatedAtMs',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -99,6 +100,8 @@ service cloud.firestore {
         && data.hasDocuments is bool
         && data.cooldownUntilMs is number && data.cooldownUntilMs >= 0
         && data.activeApplicationId is string && data.activeApplicationId.size() <= 128
+        && (!('locationNearestArea' in data) || (data.locationNearestArea is string && data.locationNearestArea.size() <= 80))
+        && (!('locationUpdatedAtMs' in data) || (data.locationUpdatedAtMs is number && data.locationUpdatedAtMs >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -125,7 +128,9 @@ service cloud.firestore {
           'id', 'guardianPhoneKey', 'title', 'studentClass',
           'curriculum', 'subjects', 'area', 'addressHint', 'daysPerWeek',
           'duration', 'salary', 'genderPreference', 'notes', 'status',
-          'acceptedTutorId', 'contactWindowUntilMs', 'contactConfirmed',
+          'acceptedTutorId', 'studentGender', 'studentSchool', 'preferredTime',
+          'salaryNegotiable', 'startDate', 'numberOfStudents', 'locationNearestArea',
+          'contactWindowUntilMs', 'contactConfirmed',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -144,6 +149,13 @@ service cloud.firestore {
         && data.notes is string && data.notes.size() <= 600
         && data.status in ['open', 'matched', 'closed']
         && data.acceptedTutorId is string && data.acceptedTutorId.size() <= 128
+        && (!('studentGender' in data) || data.studentGender in ['male', 'female', 'other'])
+        && (!('studentSchool' in data) || (data.studentSchool is string && data.studentSchool.size() <= 100))
+        && (!('preferredTime' in data) || (data.preferredTime is string && data.preferredTime.size() <= 80))
+        && (!('salaryNegotiable' in data) || data.salaryNegotiable is bool)
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 40))
+        && (!('numberOfStudents' in data) || (data.numberOfStudents is number && data.numberOfStudents >= 1 && data.numberOfStudents <= 10))
+        && (!('locationNearestArea' in data) || (data.locationNearestArea is string && data.locationNearestArea.size() <= 80))
         && (!('contactWindowUntilMs' in data) || (data.contactWindowUntilMs is number && data.contactWindowUntilMs >= 0))
         && (!('contactConfirmed' in data) || data.contactConfirmed is bool)
         && data.createdAt is timestamp
@@ -158,15 +170,22 @@ service cloud.firestore {
           'status', 'acceptedTutorId', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'guardianPhoneKey', 'guardianPhone', 'fullAddress', 'title',
+          'id', 'guardianPhoneKey', 'guardianPhone', 'guardianName', 'studentName',
+          'fullAddress', 'title',
           'studentClass', 'curriculum', 'subjects', 'area', 'addressHint',
           'daysPerWeek', 'duration', 'salary', 'genderPreference', 'notes',
-          'status', 'acceptedTutorId', 'contactWindowUntilMs', 'contactConfirmed',
+          'status', 'acceptedTutorId',
+          'studentGender', 'studentSchool', 'preferredTime', 'salaryNegotiable',
+          'startDate', 'numberOfStudents', 'locationNearestArea',
+          'locationLat', 'locationLng', 'locationAccuracy', 'locationCapturedAtMs',
+          'contactWindowUntilMs', 'contactConfirmed',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isGuardianPhoneKey(data.guardianPhoneKey)
         && data.guardianPhone is string && data.guardianPhone.size() >= 6 && data.guardianPhone.size() <= 32
+        && (!('guardianName' in data) || (data.guardianName is string && data.guardianName.size() <= 100))
+        && (!('studentName' in data) || (data.studentName is string && data.studentName.size() <= 100))
         && data.fullAddress is string && data.fullAddress.size() <= 240
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
         && data.studentClass is string && data.studentClass.size() >= 1 && data.studentClass.size() <= 60
@@ -182,6 +201,17 @@ service cloud.firestore {
         && data.notes is string && data.notes.size() <= 600
         && data.status in ['open', 'matched', 'closed']
         && data.acceptedTutorId is string && data.acceptedTutorId.size() <= 128
+        && (!('studentGender' in data) || data.studentGender in ['male', 'female', 'other'])
+        && (!('studentSchool' in data) || (data.studentSchool is string && data.studentSchool.size() <= 100))
+        && (!('preferredTime' in data) || (data.preferredTime is string && data.preferredTime.size() <= 80))
+        && (!('salaryNegotiable' in data) || data.salaryNegotiable is bool)
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 40))
+        && (!('numberOfStudents' in data) || (data.numberOfStudents is number && data.numberOfStudents >= 1 && data.numberOfStudents <= 10))
+        && (!('locationNearestArea' in data) || (data.locationNearestArea is string && data.locationNearestArea.size() <= 80))
+        && (!('locationLat' in data) || (data.locationLat is number && data.locationLat >= -90 && data.locationLat <= 90))
+        && (!('locationLng' in data) || (data.locationLng is number && data.locationLng >= -180 && data.locationLng <= 180))
+        && (!('locationAccuracy' in data) || (data.locationAccuracy is number && data.locationAccuracy >= 0 && data.locationAccuracy <= 50000))
+        && (!('locationCapturedAtMs' in data) || (data.locationCapturedAtMs is number && data.locationCapturedAtMs >= 0))
         && (!('contactWindowUntilMs' in data) || (data.contactWindowUntilMs is number && data.contactWindowUntilMs >= 0))
         && (!('contactConfirmed' in data) || data.contactConfirmed is bool)
         && data.createdAt is timestamp
@@ -206,8 +236,11 @@ service cloud.firestore {
           'tuitionClass', 'tuitionCurriculum', 'tuitionSubjects', 'tuitionArea',
           'tuitionAddressHint', 'tuitionDaysPerWeek', 'tuitionDuration',
           'tuitionSalary', 'tuitionGenderPref', 'tuitionNotes',
+          'tuitionStudentGender', 'tuitionStudentSchool', 'tuitionPreferredTime',
+          'tuitionSalaryNegotiable', 'tuitionStartDate', 'tuitionNumberOfStudents',
           'message', 'status',
           'tutorPhoneShared', 'guardianPhoneShared', 'guardianAddressShared',
+          'guardianNameShared', 'guardianLatShared', 'guardianLngShared',
           'acceptedAtMs', 'contactWindowUntilMs', 'contactConfirmed',
           'createdAt', 'updatedAt'
         ])
@@ -239,11 +272,20 @@ service cloud.firestore {
         && (!('tuitionSalary' in data) || (data.tuitionSalary is number && data.tuitionSalary >= 0 && data.tuitionSalary <= 200000))
         && (!('tuitionGenderPref' in data) || data.tuitionGenderPref in ['any', 'male', 'female'])
         && (!('tuitionNotes' in data) || (data.tuitionNotes is string && data.tuitionNotes.size() <= 600))
+        && (!('tuitionStudentGender' in data) || data.tuitionStudentGender in ['male', 'female', 'other'])
+        && (!('tuitionStudentSchool' in data) || (data.tuitionStudentSchool is string && data.tuitionStudentSchool.size() <= 100))
+        && (!('tuitionPreferredTime' in data) || (data.tuitionPreferredTime is string && data.tuitionPreferredTime.size() <= 80))
+        && (!('tuitionSalaryNegotiable' in data) || data.tuitionSalaryNegotiable is bool)
+        && (!('tuitionStartDate' in data) || (data.tuitionStartDate is string && data.tuitionStartDate.size() <= 40))
+        && (!('tuitionNumberOfStudents' in data) || (data.tuitionNumberOfStudents is number && data.tuitionNumberOfStudents >= 1 && data.tuitionNumberOfStudents <= 10))
         && data.message is string && data.message.size() <= 500
         && data.status in ['pending', 'accepted', 'declined']
         && data.tutorPhoneShared is string && data.tutorPhoneShared.size() <= 32
         && data.guardianPhoneShared is string && data.guardianPhoneShared.size() <= 32
         && data.guardianAddressShared is string && data.guardianAddressShared.size() <= 240
+        && (!('guardianNameShared' in data) || (data.guardianNameShared is string && data.guardianNameShared.size() <= 100))
+        && (!('guardianLatShared' in data) || (data.guardianLatShared is number && data.guardianLatShared >= -90 && data.guardianLatShared <= 90))
+        && (!('guardianLngShared' in data) || (data.guardianLngShared is number && data.guardianLngShared >= -180 && data.guardianLngShared <= 180))
         && (!('acceptedAtMs' in data) || (data.acceptedAtMs is number && data.acceptedAtMs >= 0))
         && (!('contactWindowUntilMs' in data) || (data.contactWindowUntilMs is number && data.contactWindowUntilMs >= 0))
         && (!('contactConfirmed' in data) || data.contactConfirmed is bool)
@@ -350,7 +392,8 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'year', 'batch', 'course', 'subjects', 'experience',
               'preferredAreas', 'expectedSalary', 'gender', 'bio',
-              'photoUrl', 'hasDocuments', 'updatedAt'
+              'photoUrl', 'hasDocuments', 'locationNearestArea', 'locationUpdatedAtMs',
+              'updatedAt'
             ]) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
               'cooldownUntilMs', 'activeApplicationId', 'updatedAt'
@@ -385,12 +428,15 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(tuitionId) && isValidTuition(incoming()) && (
         isAdmin() || (
-          existing().status != 'closed'
-          && incoming().id == existing().id
+          incoming().id == existing().id
           && incoming().guardianPhoneKey == existing().guardianPhoneKey
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'studentClass', 'curriculum', 'subjects', 'area', 'addressHint',
+            'daysPerWeek', 'duration', 'salary', 'genderPreference', 'notes',
+            'studentGender', 'studentSchool', 'preferredTime', 'salaryNegotiable',
+            'startDate', 'numberOfStudents', 'locationNearestArea',
             'status', 'acceptedTutorId', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
           ])
         )
@@ -419,6 +465,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'studentClass', 'curriculum', 'subjects', 'area', 'addressHint',
+          'daysPerWeek', 'duration', 'salary', 'genderPreference', 'notes',
+          'guardianPhone', 'guardianName', 'studentName', 'fullAddress',
+          'studentGender', 'studentSchool', 'preferredTime', 'salaryNegotiable',
+          'startDate', 'numberOfStudents', 'locationNearestArea',
+          'locationLat', 'locationLng', 'locationAccuracy', 'locationCapturedAtMs',
           'status', 'acceptedTutorId', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
         ]);
       allow delete: if isGuardianPhoneKey(phoneKey) && isValidId(tuitionId);
@@ -447,10 +499,11 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (existing().status == 'pending'
+            (existing().status == 'pending'
             && incoming().status in ['accepted', 'declined']
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'tutorPhoneShared', 'guardianPhoneShared', 'guardianAddressShared',
+              'guardianNameShared', 'guardianLatShared', 'guardianLngShared',
               'acceptedAtMs', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
             ])) ||
           (existing().status == 'accepted'
@@ -508,6 +561,7 @@ service cloud.firestore {
             && incoming().status in ['accepted', 'declined']
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'tutorPhoneShared', 'guardianPhoneShared', 'guardianAddressShared',
+              'guardianNameShared', 'guardianLatShared', 'guardianLngShared',
               'acceptedAtMs', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
             ])) ||
           (existing().status == 'accepted'
@@ -545,6 +599,7 @@ service cloud.firestore {
               && incoming().status in ['accepted', 'declined']
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'status', 'tutorPhoneShared', 'guardianPhoneShared', 'guardianAddressShared',
+                'guardianNameShared', 'guardianLatShared', 'guardianLngShared',
                 'acceptedAtMs', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
               ])) ||
             (existing().status == 'accepted'

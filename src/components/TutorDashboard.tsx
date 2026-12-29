@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, Phone, PhoneCall, Upload } from 'lucide-react';
+import { Clock, MapPin, Phone, PhoneCall, Upload } from 'lucide-react';
 import {
   Gender,
   Language,
@@ -27,6 +27,7 @@ import {
   toTelHref,
   validateTutorProfileInput,
 } from '../utils/rules';
+import { buildGoogleMapsUrl, DetectedLocation } from '../utils/location';
 
 interface TutorDashboardProps {
   lang: Language;
@@ -36,6 +37,7 @@ interface TutorDashboardProps {
   applications: TuitionApplication[];
   cooldown: CooldownState;
   nowMs: number;
+  userLocation?: DetectedLocation | null;
   onRequireAuth: () => void;
   onSaveProfile: (params: {
     name: string;
@@ -53,6 +55,8 @@ interface TutorDashboardProps {
     birthYear: number;
     studentIdImage: string;
     nidImage: string;
+    locationNearestArea?: string;
+    locationUpdatedAtMs?: number;
   }) => Promise<void>;
   onSharePhone: (application: TuitionApplication, phone: string) => Promise<void>;
   onConfirmContact: (application: TuitionApplication) => Promise<void>;
@@ -66,6 +70,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
   applications,
   cooldown,
   nowMs,
+  userLocation,
   onRequireAuth,
   onSaveProfile,
   onSharePhone,
@@ -203,6 +208,12 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
         birthYear: Number(birthYear),
         studentIdImage,
         nidImage,
+        ...(userLocation?.nearestArea
+          ? {
+              locationNearestArea: userLocation.nearestArea,
+              locationUpdatedAtMs: userLocation.capturedAtMs,
+            }
+          : {}),
       });
       setSavedMsg(t.tutorDash.savedSuccess);
     } catch (err) {
@@ -213,14 +224,17 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      <div className="space-y-1">
-        <h1 className="font-display text-3xl font-bold text-[var(--text-primary)]">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
           {t.tutorDash.title}
         </h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          {t.tutorDash.subtitle}
-        </p>
+        {(userLocation?.nearestArea || tutorProfile?.locationNearestArea) && (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
+            <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{userLocation?.nearestArea || tutorProfile?.locationNearestArea}</span>
+          </p>
+        )}
       </div>
 
       {!tutorSession && (
@@ -290,13 +304,10 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
 
       {tab === 'profile' && (
         <form onSubmit={handleSave} className="space-y-6">
-          <div className="glass-panel rounded-3xl p-6 sm:p-7 space-y-4">
-            <div className="space-y-1">
-              <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-                {t.tutorDash.avatarTitle}
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)]">{t.tutorDash.avatarHint}</p>
-            </div>
+          <div className="glass-panel rounded-3xl p-5 sm:p-7 space-y-4">
+            <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+              {t.tutorDash.avatarTitle}
+            </h2>
 
             <div className="flex flex-wrap items-center gap-4">
               <img
@@ -335,7 +346,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
             </div>
           </div>
 
-          <div className="glass-panel rounded-3xl p-6 sm:p-8 space-y-5">
+          <div className="glass-panel rounded-3xl p-5 sm:p-8 space-y-5">
             <div className="glass-subtle rounded-xl px-4 py-3 text-xs font-medium text-[var(--accent)]">
               {t.tutorDash.collegeNotice}
             </div>
@@ -350,7 +361,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
                 />
                 {errors.name && <p className="text-xs text-red-700">{errors.name}</p>}
               </div>
@@ -362,10 +373,11 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                 <input
                   id="t-phone"
                   type="tel"
+                  inputMode="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="017XXXXXXXX"
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
                 />
                 {errors.phone && <p className="text-xs text-red-700">{errors.phone}</p>}
               </div>
@@ -378,7 +390,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   id="t-year"
                   value={year}
                   onChange={(e) => setYear(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
                 >
                   {CMC_YEARS.map((y) => (
                     <option key={y.value} value={y.value}>
@@ -396,7 +408,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   id="t-course"
                   value={course}
                   onChange={(e) => setCourse(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
                 >
                   {CMC_COURSES.map((c) => (
                     <option key={c.value} value={c.value}>
@@ -414,7 +426,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   id="t-batch"
                   value={batch}
                   onChange={(e) => setBatch(e.target.value)}
-                  className="filter-select w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)] cursor-pointer"
+                  className="filter-select w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)] cursor-pointer"
                 >
                   {batch && !(CMC_SESSIONS as readonly string[]).includes(batch) && (
                     <option value={batch}>{batch}</option>
@@ -438,7 +450,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   max={2012}
                   value={birthYear}
                   onChange={(e) => setBirthYear(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
                 />
                 {errors.birthYear && (
                   <p className="text-xs text-red-700">{errors.birthYear}</p>
@@ -453,7 +465,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   id="t-gender"
                   value={gender}
                   onChange={(e) => setGender(e.target.value as Gender)}
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
                 >
                   <option value="male">{bn ? 'পুরুষ' : 'Male'}</option>
                   <option value="female">{bn ? 'মহিলা' : 'Female'}</option>
@@ -471,7 +483,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   max={100000}
                   value={expectedSalary}
                   onChange={(e) => setExpectedSalary(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
                 />
               </div>
             </div>
@@ -536,7 +548,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                 rows={3}
                 value={experience}
                 onChange={(e) => setExperience(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+                className="w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               />
               {errors.experience && (
                 <p className="text-xs text-red-700">{errors.experience}</p>
@@ -552,12 +564,12 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                 rows={2}
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+                className="w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               />
             </div>
           </div>
 
-          <div className="glass-panel rounded-3xl p-6 sm:p-8 space-y-5">
+          <div className="glass-panel rounded-3xl p-5 sm:p-8 space-y-5">
             <div className="space-y-1">
               <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
                 {t.tutorDash.docsTitle}
@@ -635,7 +647,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
           <button
             type="submit"
             disabled={saving}
-            className="btn-glass-primary px-7 py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
+            className="btn-glass-primary min-h-[46px] px-7 py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
           >
             {saving ? t.tutorDash.saving : t.tutorDash.saveBtn}
           </button>
@@ -660,6 +672,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   ? app.contactWindowUntilMs - nowMs
                   : 0;
               const guardianTelHref = toTelHref(app.guardianPhoneShared);
+              const mapsUrl = buildGoogleMapsUrl(app.guardianLatShared, app.guardianLngShared);
 
               return (
                 <article key={app.id} className="glass-panel list-card-perf rounded-2xl p-4 sm:p-5 space-y-4 min-w-0">
@@ -728,33 +741,50 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                     </p>
                   )}
 
-                  {/* Full Guardian Requirement Profile + Call Button on Accept */}
+                  {/* Full Guardian Requirement Profile + Call & Map Button on Accept */}
                   {isAccepted && (
                     <div className="glass-subtle rounded-2xl p-4 space-y-3 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="space-y-0.5">
                           <p className="font-semibold text-[var(--accent)]">
-                            {bn ? 'গার্ডিয়ানের নম্বর' : 'Guardian Phone'}
+                            {app.guardianNameShared
+                              ? app.guardianNameShared
+                              : bn
+                              ? 'গার্ডিয়ানের নম্বর'
+                              : 'Guardian Phone'}
                           </p>
                           <p className="font-mono-nums text-base font-bold text-[var(--text-primary)]">
                             {app.guardianPhoneShared || (bn ? 'পাওয়া যায়নি' : 'Not available')}
                           </p>
                         </div>
 
-                        {guardianTelHref && (
-                          <a
-                            href={guardianTelHref}
-                            onClick={() => {
-                              if (!app.contactConfirmed) {
-                                void onConfirmContact(app);
-                              }
-                            }}
-                            className="btn-glass-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold"
-                          >
-                            <PhoneCall className="w-4 h-4" aria-hidden="true" />
-                            <span>{bn ? 'কল করুন' : 'Call Now'}</span>
-                          </a>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {mapsUrl && (
+                            <a
+                              href={mapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-glass-3d inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)]"
+                            >
+                              <MapPin className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                              <span>{bn ? 'ম্যাপ' : 'Maps'}</span>
+                            </a>
+                          )}
+                          {guardianTelHref && (
+                            <a
+                              href={guardianTelHref}
+                              onClick={() => {
+                                if (!app.contactConfirmed) {
+                                  void onConfirmContact(app);
+                                }
+                              }}
+                              className="btn-glass-primary inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold"
+                            >
+                              <PhoneCall className="w-4 h-4" aria-hidden="true" />
+                              <span>{bn ? 'কল করুন' : 'Call Now'}</span>
+                            </a>
+                          )}
+                        </div>
                       </div>
 
                       {app.guardianAddressShared && (
@@ -768,72 +798,92 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                         </p>
                       )}
 
-                      {(app.tuitionClass ||
-                        app.tuitionArea ||
-                        app.tuitionSalary ||
-                        (app.tuitionSubjects && app.tuitionSubjects.length > 0)) && (
-                        <div className="pt-2 border-t border-[var(--border-glass)] grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[var(--text-secondary)]">
-                          {app.tuitionClass && (
-                            <p>
-                              <span className="font-semibold text-[var(--text-primary)]">
-                                {bn ? 'শ্রেণি: ' : 'Class: '}
-                              </span>
-                              {app.tuitionClass}
-                              {app.tuitionCurriculum ? ` (${app.tuitionCurriculum})` : ''}
-                            </p>
-                          )}
-                          {app.tuitionArea && (
-                            <p>
-                              <span className="font-semibold text-[var(--text-primary)]">
-                                {bn ? 'এলাকা: ' : 'Area: '}
-                              </span>
-                              {app.tuitionArea}
-                              {app.tuitionAddressHint ? `, ${app.tuitionAddressHint}` : ''}
-                            </p>
-                          )}
-                          {app.tuitionSubjects && app.tuitionSubjects.length > 0 && (
-                            <p>
-                              <span className="font-semibold text-[var(--text-primary)]">
-                                {bn ? 'বিষয়: ' : 'Subjects: '}
-                              </span>
-                              {app.tuitionSubjects.join(', ')}
-                            </p>
-                          )}
-                          {typeof app.tuitionSalary === 'number' && app.tuitionSalary > 0 && (
-                            <p className="font-mono-nums">
-                              <span className="font-semibold text-[var(--text-primary)]">
-                                {bn ? 'সম্মানী: ' : 'Salary: '}
-                              </span>
-                              {formatCurrencyBDT(app.tuitionSalary, lang)}
-                            </p>
-                          )}
-                          {app.tuitionDaysPerWeek && (
-                            <p>
-                              <span className="font-semibold text-[var(--text-primary)]">
-                                {bn ? 'সময়সূচি: ' : 'Schedule: '}
-                              </span>
-                              {app.tuitionDaysPerWeek} {t.tuitionBoard.daysWeek}
-                              {app.tuitionDuration ? ` · ${app.tuitionDuration}` : ''}
-                            </p>
-                          )}
-                          {app.tuitionGenderPref && (
-                            <p>
-                              <span className="font-semibold text-[var(--text-primary)]">
-                                {bn ? 'টিউটর পছন্দ: ' : 'Pref: '}
-                              </span>
-                              {app.tuitionGenderPref}
-                            </p>
-                          )}
-                          {app.tuitionNotes && (
-                            <p className="sm:col-span-2">
-                              <span className="font-semibold text-[var(--text-primary)]">
-                                {bn ? 'নোট: ' : 'Notes: '}
-                              </span>
-                              {app.tuitionNotes}
-                            </p>
-                          )}
-                        </div>
-                      )}
+                      <div className="pt-2 border-t border-[var(--border-glass)] grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[var(--text-secondary)]">
+                        {app.tuitionClass && (
+                          <p>
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {bn ? 'শ্রেণি: ' : 'Class: '}
+                            </span>
+                            {app.tuitionClass}
+                            {app.tuitionCurriculum ? ` (${app.tuitionCurriculum})` : ''}
+                          </p>
+                        )}
+                        {app.tuitionArea && (
+                          <p>
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {bn ? 'এলাকা: ' : 'Area: '}
+                            </span>
+                            {app.tuitionArea}
+                            {app.tuitionAddressHint ? `, ${app.tuitionAddressHint}` : ''}
+                          </p>
+                        )}
+                        {app.tuitionSubjects && app.tuitionSubjects.length > 0 && (
+                          <p>
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {bn ? 'বিষয়: ' : 'Subjects: '}
+                            </span>
+                            {app.tuitionSubjects.join(', ')}
+                          </p>
+                        )}
+                        {typeof app.tuitionSalary === 'number' && app.tuitionSalary > 0 && (
+                          <p className="font-mono-nums">
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {bn ? 'সম্মানী: ' : 'Salary: '}
+                            </span>
+                            {formatCurrencyBDT(app.tuitionSalary, lang)}
+                            {app.tuitionSalaryNegotiable ? (bn ? ' (আলোচনাসাপেক্ষ)' : ' (Neg.)') : ''}
+                          </p>
+                        )}
+                        {app.tuitionDaysPerWeek && (
+                          <p>
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {bn ? 'সময়সূচি: ' : 'Schedule: '}
+                            </span>
+                            {app.tuitionDaysPerWeek} {t.tuitionBoard.daysWeek}
+                            {app.tuitionDuration ? ` · ${app.tuitionDuration}` : ''}
+                          </p>
+                        )}
+                        {app.tuitionPreferredTime && (
+                          <p>
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {bn ? 'সময়: ' : 'Time: '}
+                            </span>
+                            {app.tuitionPreferredTime}
+                          </p>
+                        )}
+                        {app.tuitionStudentSchool && (
+                          <p>
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {bn ? 'স্কুল/কলেজ: ' : 'School: '}
+                            </span>
+                            {app.tuitionStudentSchool}
+                          </p>
+                        )}
+                        {app.tuitionStartDate && (
+                          <p>
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {bn ? 'শুরু: ' : 'Start: '}
+                            </span>
+                            {app.tuitionStartDate}
+                          </p>
+                        )}
+                        {app.tuitionGenderPref && (
+                          <p>
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {bn ? 'টিউটর পছন্দ: ' : 'Pref: '}
+                            </span>
+                            {app.tuitionGenderPref}
+                          </p>
+                        )}
+                        {app.tuitionNotes && (
+                          <p className="sm:col-span-2">
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {bn ? 'নোট: ' : 'Notes: '}
+                            </span>
+                            {app.tuitionNotes}
+                          </p>
+                        )}
+                      </div>
                     </div>
                   )}
                 </article>

@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   AppView,
   Gender,
-  GenderPreference,
   GuardianNotification,
   GuardianSession,
   GuardianTuitionRecord,
   Language,
   TuitionApplication,
   TuitionPost,
+  TuitionPostInput,
+  TuitionStatus,
   TutorDocument,
   TutorProfile,
   TutorSession,
@@ -29,6 +30,7 @@ import {
   fetchGuardianTuitionsByPhoneKey,
   fetchOpenTuitions,
   fetchOwnTutorProfile,
+  fetchTuitionById,
   fetchTutorApplications,
   fetchTutorDocument,
   loginGuardianWithPhonePin,
@@ -42,38 +44,35 @@ import {
   shareTutorPhoneOnAcceptedApp,
   submitTuitionApplication,
   subscribeGuardianNotifications,
+  updateTuitionPost,
+  updateTuitionStatus,
   updateTutorCooldown,
   updateTutorVerificationAdmin,
 } from './lib/firestoreService';
-import { computeCooldownState, isAuthorizedAdminEmail } from './utils/rules';
-import { DetectedLocation, requestBrowserLocation } from './utils/location';
+import {
+  computeCooldownState,
+  isAuthorizedAdminEmail,
+  parseDeepLinkParams,
+} from './utils/rules';
+import {
+  DetectedLocation,
+  loadSavedLocation,
+  requestBrowserLocationWithStatus,
+} from './utils/location';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { EntryGateway } from './components/EntryGateway';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { AuthModal } from './components/AuthModal';
-import { HomeView } from './components/HomeView';
 import { TuitionBoard } from './components/TuitionBoard';
 import { GuardianDashboard } from './components/GuardianDashboard';
 import { TutorDashboard } from './components/TutorDashboard';
 import { AdminPanel } from './components/AdminPanel';
 
 function MainApp() {
-  const [enteredApp, setEnteredApp] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
-      return true;
-    }
-    return (
-      sessionStorage.getItem('omega_entered') === 'true' ||
-      Boolean(sessionStorage.getItem('omega_tutor_session')) ||
-      Boolean(sessionStorage.getItem('omega_guardian_session'))
-    );
-  });
-
   const [view, setView] = useState<AppView>(() => {
     if (typeof window !== 'undefined') {
+      const deep = parseDeepLinkParams(window.location.search);
+      if (deep.tuitionId) return 'tuitions';
       if (sessionStorage.getItem('omega_guardian_session')) return 'guardian';
       if (sessionStorage.getItem('omega_tutor_session')) return 'tuitions';
     }
@@ -116,12 +115,31 @@ function MainApp() {
     return null;
   });
 
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authRole, setAuthRole] = useState<UserRole>('tutor');
+  // Auto-open the Login Popup on website entry when unauthenticated (unless dismissed or deep-linked to a tuition)
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const hasSession =
+      Boolean(sessionStorage.getItem('omega_tutor_session')) ||
+      Boolean(sessionStorage.getItem('omega_guardian_session'));
+    if (hasSession) return false;
+    const deep = parseDeepLinkParams(window.location.search);
+    if (deep.tuitionId) return false;
+    if (sessionStorage.getItem('cmc_login_popup_seen') === '1') return false;
+    return true;
+  });
+
+  const [authRole, setAuthRole] = useState<UserRole>(() => {
+    if (typeof window !== 'undefined') {
+      const deep = parseDeepLinkParams(window.location.search);
+      if (deep.applicationId) return 'guardian';
+    }
+    return 'tutor';
+  });
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [publicTuitions, setPublicTuitions] = useState<TuitionPost[]>([]);
+  const [deepLinkTuition, setDeepLinkTuition] = useState<TuitionPost | null>(null);
 
   // Tutor state (scoped to logged-in tutor only)
   const [ownTutorProfile, setOwnTutorProfile] = useState<TutorProfile | null>(null);
@@ -142,42 +160,65 @@ function MainApp() {
   const [toast, setToast] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [searchQuery, setSearchQuery] = useState('');
-  const [userLocation, setUserLocation] = useState<DetectedLocation | null>(() => {
-    if (typeof window === 'undefined') return null;
-    try {
-      const raw = sessionStorage.getItem('cmc_user_location');
-      return raw ? (JSON.parse(raw) as DetectedLocation) : null;
-    } catch {
-      return null;
-    }
-  });
 
-  const showToast = (msg: string) => {
+  // Persistent Location record
+  const [userLocation, setUserLocation] = useState<DetectedLocation | null>(() =>
+    loadSavedLocation()
+  );
+  const [locating, setLocating] = useState(false);
+
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
     }, 4000);
-  };
+  }, []);
+
+  const refreshLocation = useCallback(
+    async (silent = false): Promise<DetectedLocation | null> => {
+      setLocating(true);
+      try {
+        const result = await requestBrowserLocationWithStatus(!silent);
+        if (result.location) {
+          setUserLocation(result.location);
+          if (!silent) {
+            const label = result.location.nearestArea ?? `${result.location.lat.toFixed(4)}, ${result.location.lng.toFixed(4)}`;
+            showToast(
+              lang === 'bn' ? `লোকেশন রেকর্ড হয়েছে: ${label}` : `Location saved: ${label}`
+            );
+          }
+          return result.location;
+        }
+        if (!silent) {
+          showToast(
+            result.status === 'denied'
+              ? lang === 'bn'
+                ? 'লোকেশন পারমিশন বন্ধ আছে।'
+                : 'Location permission denied.'
+              : lang === 'bn'
+              ? 'লোকেশন পাওয়া যায়নি।'
+              : 'Could not detect location.'
+          );
+        }
+        return null;
+      } finally {
+        setLocating(false);
+      }
+    },
+    [lang, showToast]
+  );
 
   useEffect(() => {
     document.documentElement.classList.remove('dark');
     localStorage.removeItem('omega_theme');
   }, []);
 
+  // Prompt location permission once per session on website entry
   useEffect(() => {
     if (sessionStorage.getItem('cmc_geo_prompted') === '1') return;
     sessionStorage.setItem('cmc_geo_prompted', '1');
-    void requestBrowserLocation().then((loc) => {
-      if (loc) {
-        setUserLocation(loc);
-        try {
-          sessionStorage.setItem('cmc_user_location', JSON.stringify(loc));
-        } catch {
-          // Ignore storage quota issues
-        }
-      }
-    });
-  }, []);
+    void refreshLocation(true);
+  }, [refreshLocation]);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -187,10 +228,26 @@ function MainApp() {
   const loadPublicTuitions = async () => {
     const remoteTuitions = await fetchOpenTuitions();
     setPublicTuitions(remoteTuitions);
+    return remoteTuitions;
   };
 
+  // Load open tuitions and resolve ?tuition=<id> deep link
   useEffect(() => {
-    void loadPublicTuitions();
+    void loadPublicTuitions().then(async (list) => {
+      const deep = parseDeepLinkParams(window.location.search);
+      if (!deep.tuitionId) return;
+      const hit = list.find((t) => t.id === deep.tuitionId);
+      if (hit) {
+        setDeepLinkTuition(hit);
+        setView('tuitions');
+        return;
+      }
+      const remote = await fetchTuitionById(deep.tuitionId);
+      if (remote) {
+        setDeepLinkTuition(remote);
+        setView('tuitions');
+      }
+    });
   }, []);
 
   // Firebase Auth listener (Admin Google Sign-In)
@@ -290,7 +347,7 @@ function MainApp() {
       prevUnreadCountRef.current = unread;
     });
     return () => unsub();
-  }, [guardianSession, lang]);
+  }, [guardianSession, lang, showToast]);
 
   // Admin data loader
   const loadAdminData = async () => {
@@ -362,6 +419,11 @@ function MainApp() {
     setAuthModalOpen(true);
   };
 
+  const closeAuthModal = useCallback(() => {
+    sessionStorage.setItem('cmc_login_popup_seen', '1');
+    setAuthModalOpen(false);
+  }, []);
+
   const formatAuthError = (err: unknown): string => {
     const code = err instanceof Error ? err.message : '';
     const bn = lang === 'bn';
@@ -391,8 +453,7 @@ function MainApp() {
       sessionStorage.removeItem('omega_guardian_session');
       setTutorSession(session);
       sessionStorage.setItem('omega_tutor_session', JSON.stringify(session));
-      sessionStorage.setItem('omega_entered', 'true');
-      setEnteredApp(true);
+      sessionStorage.setItem('cmc_login_popup_seen', '1');
       setAuthModalOpen(false);
       setView('tuitions');
       showToast(lang === 'bn' ? `স্বাগতম, ${session.name}!` : `Welcome, ${session.name}!`);
@@ -421,8 +482,7 @@ function MainApp() {
       sessionStorage.removeItem('omega_guardian_session');
       setTutorSession(session);
       sessionStorage.setItem('omega_tutor_session', JSON.stringify(session));
-      sessionStorage.setItem('omega_entered', 'true');
-      setEnteredApp(true);
+      sessionStorage.setItem('cmc_login_popup_seen', '1');
       setAuthModalOpen(false);
       setView('tutor');
       showToast(
@@ -446,8 +506,7 @@ function MainApp() {
       sessionStorage.removeItem('omega_tutor_session');
       setGuardianSession(session);
       sessionStorage.setItem('omega_guardian_session', JSON.stringify(session));
-      sessionStorage.setItem('omega_entered', 'true');
-      setEnteredApp(true);
+      sessionStorage.setItem('cmc_login_popup_seen', '1');
       setAuthModalOpen(false);
       setView('guardian');
       showToast(lang === 'bn' ? `স্বাগতম, ${session.name}!` : `Welcome, ${session.name}!`);
@@ -471,8 +530,7 @@ function MainApp() {
       sessionStorage.removeItem('omega_tutor_session');
       setGuardianSession(session);
       sessionStorage.setItem('omega_guardian_session', JSON.stringify(session));
-      sessionStorage.setItem('omega_entered', 'true');
-      setEnteredApp(true);
+      sessionStorage.setItem('cmc_login_popup_seen', '1');
       setAuthModalOpen(false);
       setView('guardian');
       showToast(lang === 'bn' ? 'অ্যাকাউন্ট তৈরি হয়েছে!' : 'Account created!');
@@ -487,13 +545,12 @@ function MainApp() {
     const result = await resetPinWithVerifiedPhone({ role, phone, newPin });
     await signOut(auth).catch(() => undefined);
 
+    sessionStorage.setItem('cmc_login_popup_seen', '1');
     if (result.tutorSession) {
       setGuardianSession(null);
       sessionStorage.removeItem('omega_guardian_session');
       setTutorSession(result.tutorSession);
       sessionStorage.setItem('omega_tutor_session', JSON.stringify(result.tutorSession));
-      sessionStorage.setItem('omega_entered', 'true');
-      setEnteredApp(true);
       setAuthModalOpen(false);
       setView('tuitions');
     } else if (result.guardianSession) {
@@ -501,8 +558,6 @@ function MainApp() {
       sessionStorage.removeItem('omega_tutor_session');
       setGuardianSession(result.guardianSession);
       sessionStorage.setItem('omega_guardian_session', JSON.stringify(result.guardianSession));
-      sessionStorage.setItem('omega_entered', 'true');
-      setEnteredApp(true);
       setAuthModalOpen(false);
       setView('guardian');
     }
@@ -521,7 +576,6 @@ function MainApp() {
     setGuardianTuitions([]);
     setGuardianApplications([]);
     setGuardianNotifications([]);
-    setEnteredApp(false);
     setView('tuitions');
     showToast(lang === 'bn' ? 'লগআউট হয়েছে।' : 'Signed out.');
   };
@@ -546,6 +600,7 @@ function MainApp() {
 
   const handleAdminSignOut = async () => {
     await signOut(auth);
+    showToast(lang === 'bn' ? 'অ্যাডমিন লগআউট হয়েছে।' : 'Admin signed out.');
   };
 
   const handleSaveTutorProfile = async (params: {
@@ -564,6 +619,8 @@ function MainApp() {
     birthYear: number;
     studentIdImage: string;
     nidImage: string;
+    locationNearestArea?: string;
+    locationUpdatedAtMs?: number;
   }) => {
     if (!tutorSession) return;
     await saveTutorProfileAndDocs({
@@ -578,21 +635,7 @@ function MainApp() {
     setOwnTutorDoc(updatedDoc);
   };
 
-  const handlePostTuition = async (data: {
-    title: string;
-    studentClass: string;
-    curriculum: string;
-    subjects: string[];
-    area: string;
-    addressHint: string;
-    daysPerWeek: number;
-    duration: string;
-    salary: number;
-    genderPreference: GenderPreference;
-    notes: string;
-    guardianPhone: string;
-    fullAddress: string;
-  }) => {
+  const handlePostTuition = async (data: TuitionPostInput) => {
     const { guardianPhoneKey: gKey } = await createTuitionPost(data);
     await loadPublicTuitions();
 
@@ -609,6 +652,51 @@ function MainApp() {
       const allTuitions = await fetchAllTuitionsAdmin();
       setAdminTuitions(allTuitions);
     }
+  };
+
+  const handleUpdateTuition = async (
+    tuitionId: string,
+    guardianPhoneKey: string,
+    data: TuitionPostInput
+  ) => {
+    await updateTuitionPost(tuitionId, guardianPhoneKey, data);
+    await loadPublicTuitions();
+
+    if (guardianSession && guardianSession.phoneKey === guardianPhoneKey) {
+      const posts = await fetchGuardianTuitionsByPhoneKey(guardianPhoneKey);
+      setGuardianTuitions(posts);
+    }
+    if (isAdmin) {
+      const allTuitions = await fetchAllTuitionsAdmin();
+      setAdminTuitions(allTuitions);
+    }
+  };
+
+  const handleUpdateTuitionStatus = async (
+    tuitionId: string,
+    guardianPhoneKey: string,
+    status: TuitionStatus
+  ) => {
+    await updateTuitionStatus(tuitionId, guardianPhoneKey, status);
+    await loadPublicTuitions();
+
+    if (guardianSession && guardianSession.phoneKey === guardianPhoneKey) {
+      const posts = await fetchGuardianTuitionsByPhoneKey(guardianPhoneKey);
+      setGuardianTuitions(posts);
+    }
+    if (isAdmin) {
+      const allTuitions = await fetchAllTuitionsAdmin();
+      setAdminTuitions(allTuitions);
+    }
+    showToast(
+      status === 'closed'
+        ? lang === 'bn'
+          ? 'টিউশন বন্ধ করা হয়েছে।'
+          : 'Tuition closed.'
+        : lang === 'bn'
+        ? 'টিউশন পুনরায় চালু হয়েছে।'
+        : 'Tuition re-opened.'
+    );
   };
 
   const handleDeleteTuition = async (tuitionId: string, gPhoneKey?: string) => {
@@ -647,7 +735,15 @@ function MainApp() {
     await respondToApplication(
       app,
       decision,
-      post ? { phone: post.guardianPhone, fullAddress: post.fullAddress } : undefined
+      post
+        ? {
+            phone: post.guardianPhone,
+            fullAddress: post.fullAddress,
+            guardianName: post.guardianName,
+            lat: post.locationLat,
+            lng: post.locationLng,
+          }
+        : undefined
     );
     if (guardianSession) {
       const [gApps, gPosts] = await Promise.all([
@@ -662,8 +758,8 @@ function MainApp() {
     showToast(
       decision === 'accepted'
         ? lang === 'bn'
-          ? 'একসেপ্ট হয়েছে। উভয়ের নম্বর আনলক।'
-          : 'Accepted. Full details & phones unlocked.'
+          ? 'একসেপ্ট হয়েছে। উভয়ের নম্বর ও লোকেশন আনলক।'
+          : 'Accepted. Phones & location unlocked.'
         : lang === 'bn'
         ? 'ডিক্লাইন হয়েছে। টিউশনটি হাইড হয়েছে।'
         : 'Declined & hidden from that tutor.'
@@ -719,19 +815,12 @@ function MainApp() {
   };
 
   const handleTriggerAdmin = () => {
-    sessionStorage.setItem('omega_entered', 'true');
-    setEnteredApp(true);
+    setAuthModalOpen(false);
     setView('admin');
     window.scrollTo(0, 0);
   };
 
-  // Enforce mandatory login for dashboards & strict role isolation
   const navigate = (next: AppView) => {
-    if (next === 'home' && !tutorSession && !guardianSession) {
-      setEnteredApp(false);
-      window.scrollTo(0, 0);
-      return;
-    }
     if (next === 'guardian') {
       if (!guardianSession) {
         openAuthModal('guardian');
@@ -744,7 +833,7 @@ function MainApp() {
         return;
       }
       setView('tutor');
-    } else if (tutorSession && next === 'home') {
+    } else if (next === 'home') {
       setView('tuitions');
     } else {
       setView(next);
@@ -755,7 +844,7 @@ function MainApp() {
   return (
     <div className="min-h-dvh flex flex-col overflow-x-clip">
       <Navbar
-        view={enteredApp ? view : 'home'}
+        view={view}
         onNavigate={navigate}
         lang={lang}
         onSetLang={setLang}
@@ -767,105 +856,96 @@ function MainApp() {
         onSignOut={handleSignOut}
       />
 
-      {!enteredApp && view !== 'admin' ? (
-        <EntryGateway
-          lang={lang}
-          onChooseTutor={() => openAuthModal('tutor')}
-          onChooseGuardian={() => openAuthModal('guardian')}
-          onBrowseTuitions={() => {
-            sessionStorage.setItem('omega_entered', 'true');
-            setEnteredApp(true);
-            setView('tuitions');
-            window.scrollTo(0, 0);
-          }}
-          onTriggerAdmin={handleTriggerAdmin}
-        />
-      ) : (
-        <>
-          <main className="flex-1">
-            {view === 'home' && !tutorSession && !guardianSession && (
-              <HomeView
-                lang={lang}
-                tuitions={publicTuitions}
-                onNavigate={navigate}
-                onApplyTuition={() => openAuthModal('tutor')}
-              />
-            )}
+      <main className="flex-1">
+        {view === 'tuitions' && (
+          <TuitionBoard
+            lang={lang}
+            tuitions={publicTuitions}
+            applications={tutorApplications}
+            appliedTuitionIds={appliedTuitionIds}
+            cooldown={cooldown}
+            nowMs={nowMs}
+            hasCompleteTutorProfile={hasCompleteTutorProfile}
+            isSignedIn={Boolean(tutorSession)}
+            searchQuery={searchQuery}
+            onClearSearch={() => setSearchQuery('')}
+            userLocation={userLocation}
+            locating={locating}
+            onRefreshLocation={() => void refreshLocation(false)}
+            preferredAreas={ownTutorProfile?.preferredAreas ?? []}
+            preferredSubjects={ownTutorProfile?.subjects ?? []}
+            deepLinkTuition={deepLinkTuition}
+            onClearDeepLink={() => setDeepLinkTuition(null)}
+            onRequireAuth={() => openAuthModal('tutor')}
+            onGoTutorProfile={() => navigate('tutor')}
+            onSubmitApplication={handleSubmitApplication}
+          />
+        )}
 
-            {view === 'tuitions' && (
-              <TuitionBoard
-                lang={lang}
-                tuitions={publicTuitions}
-                applications={tutorApplications}
-                appliedTuitionIds={appliedTuitionIds}
-                cooldown={cooldown}
-                nowMs={nowMs}
-                hasCompleteTutorProfile={hasCompleteTutorProfile}
-                isSignedIn={Boolean(tutorSession)}
-                searchQuery={searchQuery}
-                onClearSearch={() => setSearchQuery('')}
-                nearestArea={userLocation?.nearestArea ?? null}
-                onRequireAuth={() => openAuthModal('tutor')}
-                onGoTutorProfile={() => navigate('tutor')}
-                onSubmitApplication={handleSubmitApplication}
-              />
-            )}
+        {view === 'guardian' && !tutorSession && (
+          <GuardianDashboard
+            lang={lang}
+            guardianSession={guardianSession}
+            myTuitions={guardianTuitions}
+            applications={guardianApplications}
+            notifications={guardianNotifications}
+            nowMs={nowMs}
+            userLocation={userLocation}
+            locating={locating}
+            onRefreshLocation={() => refreshLocation(false)}
+            onRequireAuth={() => openAuthModal('guardian')}
+            onPostTuition={handlePostTuition}
+            onUpdateTuition={handleUpdateTuition}
+            onUpdateTuitionStatus={handleUpdateTuitionStatus}
+            onDeleteTuition={handleDeleteTuition}
+            onRespondApp={handleRespondApp}
+            onConfirmContact={handleConfirmContact}
+            onMarkNotificationsRead={handleMarkNotificationsRead}
+          />
+        )}
 
-            {view === 'guardian' && !tutorSession && (
-              <GuardianDashboard
-                lang={lang}
-                guardianSession={guardianSession}
-                myTuitions={guardianTuitions}
-                applications={guardianApplications}
-                notifications={guardianNotifications}
-                nowMs={nowMs}
-                onRequireAuth={() => openAuthModal('guardian')}
-                onPostTuition={handlePostTuition}
-                onDeleteTuition={handleDeleteTuition}
-                onRespondApp={handleRespondApp}
-                onConfirmContact={handleConfirmContact}
-                onMarkNotificationsRead={handleMarkNotificationsRead}
-              />
-            )}
+        {view === 'tutor' && (
+          <TutorDashboard
+            lang={lang}
+            tutorSession={tutorSession}
+            tutorProfile={ownTutorProfile}
+            tutorDoc={ownTutorDoc}
+            applications={tutorApplications}
+            cooldown={cooldown}
+            nowMs={nowMs}
+            userLocation={userLocation}
+            onRequireAuth={() => openAuthModal('tutor')}
+            onSaveProfile={handleSaveTutorProfile}
+            onSharePhone={handleSharePhone}
+            onConfirmContact={handleConfirmContact}
+          />
+        )}
 
-            {view === 'tutor' && (
-              <TutorDashboard
-                lang={lang}
-                tutorSession={tutorSession}
-                tutorProfile={ownTutorProfile}
-                tutorDoc={ownTutorDoc}
-                applications={tutorApplications}
-                cooldown={cooldown}
-                nowMs={nowMs}
-                onRequireAuth={() => openAuthModal('tutor')}
-                onSaveProfile={handleSaveTutorProfile}
-                onSharePhone={handleSharePhone}
-                onConfirmContact={handleConfirmContact}
-              />
-            )}
+        {view === 'admin' && (
+          <AdminPanel
+            lang={lang}
+            isAdmin={isAdmin}
+            tutors={adminTutors}
+            tuitions={adminTuitions}
+            applications={adminApps}
+            userLocation={userLocation}
+            locating={locating}
+            onRefreshLocation={() => refreshLocation(false)}
+            onAdminGoogleSignIn={async () => {
+              if (fbUser && !isAdmin) await handleAdminSignOut();
+              await handleAdminGoogleSignIn();
+            }}
+            onAdminSignOut={handleAdminSignOut}
+            onVerifyTutor={handleVerifyTutor}
+            onDeleteTutor={handleDeleteTutor}
+            onUpdateTuitionStatus={handleUpdateTuitionStatus}
+            onDeleteTuition={handleDeleteTuition}
+            onPostTuition={handlePostTuition}
+          />
+        )}
+      </main>
 
-            {view === 'admin' && (
-              <AdminPanel
-                lang={lang}
-                isAdmin={isAdmin}
-                tutors={adminTutors}
-                tuitions={adminTuitions}
-                applications={adminApps}
-                onAdminGoogleSignIn={async () => {
-                  if (fbUser && !isAdmin) await handleAdminSignOut();
-                  await handleAdminGoogleSignIn();
-                }}
-                onVerifyTutor={handleVerifyTutor}
-                onDeleteTutor={handleDeleteTutor}
-                onDeleteTuition={handleDeleteTuition}
-                onPostTuition={handlePostTuition}
-              />
-            )}
-          </main>
-
-          <Footer lang={lang} onTriggerAdmin={handleTriggerAdmin} />
-        </>
-      )}
+      <Footer lang={lang} onTriggerAdmin={handleTriggerAdmin} />
 
       <AuthModal
         open={authModalOpen}
@@ -873,7 +953,7 @@ function MainApp() {
         lang={lang}
         loading={authLoading}
         error={authError}
-        onClose={() => setAuthModalOpen(false)}
+        onClose={closeAuthModal}
         onTutorLogin={handleTutorLogin}
         onTutorRegister={handleTutorRegister}
         onGuardianLogin={handleGuardianLogin}

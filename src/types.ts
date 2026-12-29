@@ -1,6 +1,7 @@
 export type Language = 'bn' | 'en';
 export type UserRole = 'tutor' | 'guardian';
 export type Gender = 'male' | 'female';
+export type StudentGender = 'male' | 'female' | 'other';
 export type GenderPreference = 'any' | 'male' | 'female';
 export type VerificationStatus = 'pending' | 'approved' | 'rejected';
 export type TuitionStatus = 'open' | 'matched' | 'closed';
@@ -63,6 +64,8 @@ export interface TutorProfile {
   hasDocuments: boolean;
   cooldownUntilMs: number;
   activeApplicationId: string;
+  locationNearestArea?: string;
+  locationUpdatedAtMs?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -92,6 +95,13 @@ export interface TuitionPost {
   notes: string;
   status: TuitionStatus;
   acceptedTutorId: string;
+  studentGender?: StudentGender;
+  studentSchool?: string;
+  preferredTime?: string;
+  salaryNegotiable?: boolean;
+  startDate?: string;
+  numberOfStudents?: number;
+  locationNearestArea?: string;
   contactWindowUntilMs?: number;
   contactConfirmed?: boolean;
   createdAt?: unknown;
@@ -102,6 +112,41 @@ export interface TuitionPost {
 export interface GuardianTuitionRecord extends TuitionPost {
   guardianPhone: string;
   fullAddress: string;
+  guardianName?: string;
+  studentName?: string;
+  locationLat?: number;
+  locationLng?: number;
+  locationAccuracy?: number;
+  locationCapturedAtMs?: number;
+}
+
+export interface TuitionPostInput {
+  title: string;
+  studentClass: string;
+  curriculum: string;
+  subjects: string[];
+  area: string;
+  addressHint: string;
+  daysPerWeek: number;
+  duration: string;
+  salary: number;
+  genderPreference: GenderPreference;
+  notes: string;
+  guardianPhone: string;
+  fullAddress: string;
+  guardianName?: string;
+  studentName?: string;
+  studentGender?: StudentGender;
+  studentSchool?: string;
+  preferredTime?: string;
+  salaryNegotiable?: boolean;
+  startDate?: string;
+  numberOfStudents?: number;
+  locationNearestArea?: string;
+  locationLat?: number;
+  locationLng?: number;
+  locationAccuracy?: number;
+  locationCapturedAtMs?: number;
 }
 
 export interface TuitionApplication {
@@ -132,11 +177,20 @@ export interface TuitionApplication {
   tuitionSalary?: number;
   tuitionGenderPref?: GenderPreference;
   tuitionNotes?: string;
+  tuitionStudentGender?: StudentGender;
+  tuitionStudentSchool?: string;
+  tuitionPreferredTime?: string;
+  tuitionSalaryNegotiable?: boolean;
+  tuitionStartDate?: string;
+  tuitionNumberOfStudents?: number;
   message: string;
   status: ApplicationStatus;
   tutorPhoneShared: string;
   guardianPhoneShared: string;
   guardianAddressShared: string;
+  guardianNameShared?: string;
+  guardianLatShared?: number;
+  guardianLngShared?: number;
   acceptedAtMs?: number;
   contactWindowUntilMs?: number;
   contactConfirmed?: boolean;

@@ -1,10 +1,26 @@
-import React, { useState } from 'react';
-import { Check, Eye, ShieldAlert, Trash2, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  Check,
+  Crosshair,
+  ExternalLink,
+  Eye,
+  LogOut,
+  MapPin,
+  PhoneCall,
+  Search,
+  ShieldAlert,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   GenderPreference,
+  GuardianTuitionRecord,
   Language,
+  StudentGender,
   TuitionApplication,
   TuitionPost,
+  TuitionPostInput,
+  TuitionStatus,
   TutorDocument,
   TutorProfile,
   VerificationStatus,
@@ -20,9 +36,15 @@ import {
   buildAutoTuitionTitle,
   formatCurrencyBDT,
   normalizeBdPhone,
+  toTelHref,
   validateTuitionPostInput,
 } from '../utils/rules';
-import { fetchTutorDocument } from '../lib/firestoreService';
+import {
+  buildGoogleMapsUrl,
+  DetectedLocation,
+  formatCoordinates,
+} from '../utils/location';
+import { fetchGuardianTuitionForAdmin, fetchTutorDocument } from '../lib/firestoreService';
 
 interface AdminPanelProps {
   lang: Language;
@@ -30,25 +52,20 @@ interface AdminPanelProps {
   tutors: TutorProfile[];
   tuitions: TuitionPost[];
   applications: TuitionApplication[];
+  userLocation: DetectedLocation | null;
+  locating: boolean;
+  onRefreshLocation: () => Promise<DetectedLocation | null>;
   onAdminGoogleSignIn: () => Promise<void>;
+  onAdminSignOut: () => Promise<void>;
   onVerifyTutor: (tutorId: string, status: VerificationStatus) => Promise<void>;
   onDeleteTutor: (tutorId: string) => Promise<void>;
+  onUpdateTuitionStatus: (
+    tuitionId: string,
+    guardianPhoneKey: string,
+    status: TuitionStatus
+  ) => Promise<void>;
   onDeleteTuition: (tuitionId: string, guardianPhoneKey?: string) => Promise<void>;
-  onPostTuition: (data: {
-    title: string;
-    studentClass: string;
-    curriculum: string;
-    subjects: string[];
-    area: string;
-    addressHint: string;
-    daysPerWeek: number;
-    duration: string;
-    salary: number;
-    genderPreference: GenderPreference;
-    notes: string;
-    guardianPhone: string;
-    fullAddress: string;
-  }) => Promise<void>;
+  onPostTuition: (data: TuitionPostInput) => Promise<void>;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -57,30 +74,69 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   tutors,
   tuitions,
   applications,
+  userLocation,
+  locating,
+  onRefreshLocation,
   onAdminGoogleSignIn,
+  onAdminSignOut,
   onVerifyTutor,
   onDeleteTutor,
+  onUpdateTuitionStatus,
   onDeleteTuition,
   onPostTuition,
 }) => {
   const t = getCopy(lang);
+  const bn = lang === 'bn';
   const [tab, setTab] = useState<'tutors' | 'tuitions' | 'post' | 'apps'>('tutors');
+  const [search, setSearch] = useState('');
   const [inspectDoc, setInspectDoc] = useState<{ tutor: TutorProfile; doc: TutorDocument } | null>(null);
+  const [inspectTuition, setInspectTuition] = useState<GuardianTuitionRecord | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Admin post form state
+  const [guardianName, setGuardianName] = useState('');
+  const [studentName, setStudentName] = useState('');
+  const [studentGender, setStudentGender] = useState<StudentGender>('male');
+  const [studentSchool, setStudentSchool] = useState('');
+  const [numberOfStudents, setNumberOfStudents] = useState(1);
   const [studentClass, setStudentClass] = useState(STUDENT_CLASSES[5]);
   const [curriculum, setCurriculum] = useState(CURRICULUMS[0]);
   const [subjects, setSubjects] = useState<string[]>(['Biology']);
   const [area, setArea] = useState(CHATTOGRAM_AREAS[0]);
   const [addressHint, setAddressHint] = useState('');
+  const [fullAddress, setFullAddress] = useState('');
   const [daysPerWeek, setDaysPerWeek] = useState(3);
   const [duration, setDuration] = useState('1.5 hours');
+  const [preferredTime, setPreferredTime] = useState('');
+  const [startDate, setStartDate] = useState('');
   const [salary, setSalary] = useState(8000);
+  const [salaryNegotiable, setSalaryNegotiable] = useState(false);
   const [genderPreference, setGenderPreference] = useState<GenderPreference>('any');
   const [guardianPhone, setGuardianPhone] = useState('');
   const [notes, setNotes] = useState('');
+  const [capturedLoc, setCapturedLoc] = useState<DetectedLocation | null>(userLocation);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [postMsg, setPostMsg] = useState<string | null>(null);
+
+  const filteredTutors = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return tutors;
+    return tutors.filter((x) =>
+      `${x.name} ${x.year} ${x.batch} ${x.course} ${x.verificationStatus} ${x.subjects.join(' ')}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [tutors, search]);
+
+  const filteredTuitions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return tuitions;
+    return tuitions.filter((x) =>
+      `${x.title} ${x.area} ${x.studentClass} ${x.status} ${x.subjects.join(' ')} ${x.addressHint}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [tuitions, search]);
 
   const handleInspectDocs = async (tutor: TutorProfile) => {
     try {
@@ -93,10 +149,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
+  const handleInspectTuition = async (job: TuitionPost) => {
+    const full = await fetchGuardianTuitionForAdmin(job.guardianPhoneKey, job.id);
+    if (full) {
+      setInspectTuition(full);
+    } else {
+      setInspectTuition({
+        ...job,
+        guardianPhone: '',
+        fullAddress: '',
+      });
+    }
+  };
+
   const toggleSubject = (s: string) => {
     setSubjects((prev) =>
       prev.includes(s) ? prev.filter((x) => x !== s) : prev.length < 12 ? [...prev, s] : prev
     );
+  };
+
+  const handleCaptureGps = async () => {
+    const loc = await onRefreshLocation();
+    if (loc) {
+      setCapturedLoc(loc);
+      if (loc.nearestArea) setArea(loc.nearestArea);
+    }
   };
 
   const handleAdminPostSubmit = async (e: React.FormEvent) => {
@@ -134,9 +211,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         genderPreference,
         notes,
         guardianPhone: normalizeBdPhone(guardianPhone),
-        fullAddress: addressHint,
+        fullAddress: fullAddress || addressHint,
+        guardianName,
+        studentName,
+        studentGender,
+        studentSchool,
+        preferredTime,
+        salaryNegotiable,
+        startDate,
+        numberOfStudents: Number(numberOfStudents),
+        locationNearestArea: capturedLoc?.nearestArea ?? area,
+        ...(capturedLoc
+          ? {
+              locationLat: capturedLoc.lat,
+              locationLng: capturedLoc.lng,
+              locationAccuracy: capturedLoc.accuracyMeters ?? undefined,
+              locationCapturedAtMs: capturedLoc.capturedAtMs,
+            }
+          : {}),
       });
+      setGuardianName('');
+      setStudentName('');
+      setStudentSchool('');
       setAddressHint('');
+      setFullAddress('');
+      setPreferredTime('');
+      setStartDate('');
       setNotes('');
       setPostMsg(t.guardianDash.postedSuccess);
       setTab('tuitions');
@@ -167,7 +267,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             onClick={onAdminGoogleSignIn}
             className="btn-glass-primary px-6 py-3 rounded-2xl text-sm font-semibold cursor-pointer"
           >
-            {lang === 'bn' ? 'Google দিয়ে অ্যাডমিন লগইন' : 'Admin Sign In with Google'}
+            {bn ? 'Google দিয়ে অ্যাডমিন লগইন' : 'Admin Sign In with Google'}
           </button>
         </div>
       </div>
@@ -175,34 +275,61 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      <div className="space-y-1">
-        <h1 className="font-display text-3xl font-bold text-[var(--text-primary)]">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
           {t.admin.title}
         </h1>
-        <p className="text-sm text-[var(--text-secondary)]">{t.admin.subtitle}</p>
+        <button
+          type="button"
+          onClick={() => void onAdminSignOut()}
+          className="btn-glass-3d min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>{bn ? 'অ্যাডমিন লগআউট' : 'Admin Sign Out'}</span>
+        </button>
       </div>
 
-      <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl glass-subtle">
-        {(
-          [
-            { id: 'tutors', label: `${t.admin.tabTutors} (${tutors.length})` },
-            { id: 'tuitions', label: `${t.admin.tabTuitions} (${tuitions.length})` },
-            { id: 'post', label: t.admin.tabPostTuition },
-            { id: 'apps', label: `${t.admin.tabApps} (${applications.length})` },
-          ] as const
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setTab(item.id)}
-            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer ${
-              tab === item.id ? 'btn-glass-primary' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl glass-subtle">
+          {(
+            [
+              { id: 'tutors', label: `${t.admin.tabTutors} (${tutors.length})` },
+              { id: 'tuitions', label: `${t.admin.tabTuitions} (${tuitions.length})` },
+              { id: 'post', label: t.admin.tabPostTuition },
+              { id: 'apps', label: `${t.admin.tabApps} (${applications.length})` },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer ${
+                tab === item.id
+                  ? 'btn-glass-primary'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {(tab === 'tutors' || tab === 'tuitions') && (
+          <div className="relative w-full sm:w-64">
+            <Search
+              className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={bn ? 'খুঁজুন...' : 'Filter...'}
+              className="w-full h-10 pl-9 pr-3 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+            />
+          </div>
+        )}
       </div>
 
       {postMsg && (
@@ -213,21 +340,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
       {tab === 'tutors' && (
         <div className="space-y-3">
-          {tutors.length === 0 ? (
+          {filteredTutors.length === 0 ? (
             <div className="glass-panel rounded-2xl p-8 text-center text-sm text-[var(--text-secondary)]">
               {t.admin.noPending}
             </div>
           ) : (
-            tutors.map((tutor) => (
+            filteredTutors.map((tutor) => (
               <article
                 key={tutor.uid}
-                className="glass-panel rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
                 <div className="flex items-center gap-4">
                   <img
                     src={tutor.photoUrl}
                     alt={tutor.name}
-                    className="w-14 h-14 rounded-xl object-cover object-top"
+                    className="w-14 h-14 rounded-xl object-cover object-top shrink-0"
                   />
                   <div className="space-y-0.5">
                     <h2 className="font-display font-semibold text-[var(--text-primary)]">
@@ -235,6 +362,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </h2>
                     <p className="text-xs text-[var(--text-secondary)]">
                       {tutor.year} · {tutor.batch} · {tutor.course} · {tutor.verificationStatus}
+                    </p>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      {tutor.hasDocuments ? (bn ? 'ডকুমেন্ট আপলোডকৃত' : 'Docs uploaded') : bn ? 'ডকুমেন্ট নেই' : 'No docs'}
+                      {tutor.locationNearestArea ? ` · ${tutor.locationNearestArea}` : ''}
                     </p>
                   </div>
                 </div>
@@ -283,36 +414,173 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
       {tab === 'tuitions' && (
         <div className="space-y-3">
-          {tuitions.map((job) => (
+          {filteredTuitions.map((job) => (
             <article
               key={job.id}
-              className="glass-panel rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
             >
-              <div>
-                <h2 className="font-display font-semibold text-[var(--text-primary)]">{job.title}</h2>
+              <div className="space-y-0.5 min-w-0">
+                <h2 className="font-display font-semibold text-[var(--text-primary)] break-words">
+                  {job.studentClass} · {job.curriculum} — {job.area}
+                </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  {job.area} · {job.studentClass} · {formatCurrencyBDT(job.salary, lang)} · {job.status}
+                  {job.subjects.join(', ')} · {formatCurrencyBDT(job.salary, lang)} · {job.status}
                 </p>
+                {job.preferredTime && (
+                  <p className="text-xs text-[var(--text-muted)]">{job.preferredTime}</p>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => onDeleteTuition(job.id, job.guardianPhoneKey)}
-                className="btn-glass-danger inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer self-start sm:self-auto"
-              >
-                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{t.admin.delete}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleInspectTuition(job)}
+                  className="btn-glass-3d inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{bn ? 'পূর্ণ তথ্য' : 'Full Data'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onUpdateTuitionStatus(
+                      job.id,
+                      job.guardianPhoneKey,
+                      job.status === 'closed' ? 'open' : 'closed'
+                    )
+                  }
+                  className="btn-glass-3d px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  {job.status === 'closed'
+                    ? bn
+                      ? 'চালু'
+                      : 'Re-open'
+                    : bn
+                    ? 'বন্ধ'
+                    : 'Close'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteTuition(job.id, job.guardianPhoneKey)}
+                  className="btn-glass-danger inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{t.admin.delete}</span>
+                </button>
+              </div>
             </article>
           ))}
         </div>
       )}
 
       {tab === 'post' && (
-        <form onSubmit={handleAdminPostSubmit} className="glass-panel rounded-3xl p-6 sm:p-8 space-y-5">
-          <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-            {t.admin.tabPostTuition}
-          </h2>
+        <form onSubmit={handleAdminPostSubmit} className="glass-panel rounded-3xl p-5 sm:p-8 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+              {t.admin.tabPostTuition}
+            </h2>
+            <button
+              type="button"
+              disabled={locating}
+              onClick={handleCaptureGps}
+              className="btn-glass-3d min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+            >
+              <Crosshair className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+              <span>
+                {capturedLoc
+                  ? `${capturedLoc.nearestArea || 'GPS'} (${capturedLoc.lat.toFixed(3)}, ${capturedLoc.lng.toFixed(3)})`
+                  : bn
+                  ? 'GPS নিন'
+                  : 'Capture GPS'}
+              </span>
+            </button>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label htmlFor="adm-gname" className="text-sm font-medium text-[var(--text-primary)]">
+                {bn ? 'গার্ডিয়ানের নাম' : 'Guardian Name'}
+              </label>
+              <input
+                id="adm-gname"
+                type="text"
+                value={guardianName}
+                onChange={(e) => setGuardianName(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="adm-phone" className="text-sm font-medium text-[var(--text-primary)]">
+                {t.guardianDash.guardianPhone} *
+              </label>
+              <input
+                id="adm-phone"
+                type="tel"
+                value={guardianPhone}
+                onChange={(e) => setGuardianPhone(e.target.value)}
+                placeholder="017XXXXXXXX"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
+              />
+              {formErrors.guardianPhone && <p className="text-xs text-red-600">{formErrors.guardianPhone}</p>}
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="adm-sname" className="text-sm font-medium text-[var(--text-primary)]">
+                {bn ? 'শিক্ষার্থীর নাম' : 'Student Name'}
+              </label>
+              <input
+                id="adm-sname"
+                type="text"
+                value={studentName}
+                onChange={(e) => setStudentName(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="adm-school" className="text-sm font-medium text-[var(--text-primary)]">
+                {bn ? 'স্কুল / কলেজ' : 'School / College'}
+              </label>
+              <input
+                id="adm-school"
+                type="text"
+                value={studentSchool}
+                onChange={(e) => setStudentSchool(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="adm-sgender" className="text-sm font-medium text-[var(--text-primary)]">
+                {bn ? 'শিক্ষার্থী' : 'Student Gender'}
+              </label>
+              <select
+                id="adm-sgender"
+                value={studentGender}
+                onChange={(e) => setStudentGender(e.target.value as StudentGender)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+              >
+                <option value="male">{bn ? 'ছাত্র' : 'Boy'}</option>
+                <option value="female">{bn ? 'ছাত্রী' : 'Girl'}</option>
+                <option value="other">{bn ? 'অন্যান্য' : 'Other'}</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="adm-scount" className="text-sm font-medium text-[var(--text-primary)]">
+                {bn ? 'শিক্ষার্থীর সংখ্যা' : 'No. of Students'}
+              </label>
+              <input
+                id="adm-scount"
+                type="number"
+                min={1}
+                max={10}
+                value={numberOfStudents}
+                onChange={(e) => setNumberOfStudents(Number(e.target.value))}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
+              />
+            </div>
+
             <div className="space-y-1.5">
               <label htmlFor="adm-class" className="text-sm font-medium text-[var(--text-primary)]">
                 {t.guardianDash.studentClass} *
@@ -321,7 +589,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 id="adm-class"
                 value={studentClass}
                 onChange={(e) => setStudentClass(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               >
                 {STUDENT_CLASSES.map((c) => (
                   <option key={c} value={c}>{c}</option>
@@ -337,7 +605,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 id="adm-curr"
                 value={curriculum}
                 onChange={(e) => setCurriculum(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               >
                 {CURRICULUMS.map((c) => (
                   <option key={c} value={c}>{c}</option>
@@ -353,7 +621,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 id="adm-area"
                 value={area}
                 onChange={(e) => setArea(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               >
                 {CHATTOGRAM_AREAS.map((a) => (
                   <option key={a} value={a}>{a}</option>
@@ -370,8 +638,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 type="number"
                 value={salary}
                 onChange={(e) => setSalary(Number(e.target.value))}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
               />
+              <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={salaryNegotiable}
+                  onChange={(e) => setSalaryNegotiable(e.target.checked)}
+                  className="accent-[var(--accent)]"
+                />
+                <span>{bn ? 'আলোচনাসাপেক্ষ' : 'Negotiable'}</span>
+              </label>
             </div>
 
             <div className="space-y-1.5">
@@ -385,7 +662,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 max={7}
                 value={daysPerWeek}
                 onChange={(e) => setDaysPerWeek(Number(e.target.value))}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
               />
             </div>
 
@@ -397,27 +674,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 id="adm-gender"
                 value={genderPreference}
                 onChange={(e) => setGenderPreference(e.target.value as GenderPreference)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               >
                 <option value="any">{t.tuitionBoard.allGenders}</option>
                 <option value="male">{t.tuitionBoard.maleOnly}</option>
                 <option value="female">{t.tuitionBoard.femaleOnly}</option>
               </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="adm-phone" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.guardianDash.guardianPhone} *
-              </label>
-              <input
-                id="adm-phone"
-                type="tel"
-                value={guardianPhone}
-                onChange={(e) => setGuardianPhone(e.target.value)}
-                placeholder="017XXXXXXXX"
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
-              />
-              {formErrors.guardianPhone && <p className="text-xs text-red-600">{formErrors.guardianPhone}</p>}
             </div>
 
             <div className="space-y-1.5">
@@ -429,11 +691,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 type="text"
                 value={duration}
                 onChange={(e) => setDuration(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               />
             </div>
 
-            <div className="sm:col-span-2 space-y-1.5">
+            <div className="space-y-1.5">
+              <label htmlFor="adm-time" className="text-sm font-medium text-[var(--text-primary)]">
+                {bn ? 'পছন্দের সময়' : 'Preferred Time'}
+              </label>
+              <input
+                id="adm-time"
+                type="text"
+                value={preferredTime}
+                onChange={(e) => setPreferredTime(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="adm-start" className="text-sm font-medium text-[var(--text-primary)]">
+                {bn ? 'শুরুর তারিখ' : 'Start Date'}
+              </label>
+              <input
+                id="adm-start"
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
               <label htmlFor="adm-hint" className="text-sm font-medium text-[var(--text-primary)]">
                 {t.guardianDash.addressHint}
               </label>
@@ -442,7 +730,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 type="text"
                 value={addressHint}
                 onChange={(e) => setAddressHint(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+              />
+            </div>
+
+            <div className="sm:col-span-2 space-y-1.5">
+              <label htmlFor="adm-fulladdr" className="text-sm font-medium text-[var(--text-primary)]">
+                {bn ? 'পূর্ণ ঠিকানা (গোপন)' : 'Full Address (Private)'}
+              </label>
+              <input
+                id="adm-fulladdr"
+                type="text"
+                value={fullAddress}
+                onChange={(e) => setFullAddress(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               />
             </div>
           </div>
@@ -474,14 +775,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+              className="w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
             />
           </div>
+
+          {formErrors.submit && <p className="text-xs text-red-700">{formErrors.submit}</p>}
 
           <button
             type="submit"
             disabled={busy}
-            className="btn-glass-primary px-6 py-3 rounded-2xl text-sm font-semibold cursor-pointer"
+            className="btn-glass-primary min-h-[46px] px-6 py-3 rounded-2xl text-sm font-semibold cursor-pointer"
           >
             {busy ? t.guardianDash.posting : t.guardianDash.submitPost}
           </button>
@@ -491,17 +794,105 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {tab === 'apps' && (
         <div className="space-y-3">
           {applications.map((app) => (
-            <article key={app.id} className="glass-panel rounded-2xl p-5 space-y-1">
+            <article key={app.id} className="glass-panel rounded-2xl p-4 sm:p-5 space-y-1">
               <p className="text-xs text-[var(--accent)] font-medium">{app.tuitionTitle}</p>
               <h2 className="font-display font-semibold text-[var(--text-primary)]">
-                {app.tutorName} ({app.tutorYear} · {app.tutorCourse})
+                {app.tutorName} ({app.tutorYear} · {app.tutorBatch} · {app.tutorCourse})
               </h2>
               <p className="text-xs text-[var(--text-secondary)]">
                 Status: {app.status} · Tutor Phone: {app.tutorPhoneShared || 'Not shared'} · Guardian Phone:{' '}
                 {app.guardianPhoneShared || 'Hidden'}
               </p>
+              {app.guardianNameShared && (
+                <p className="text-xs text-[var(--text-muted)]">
+                  Guardian: {app.guardianNameShared} · {app.guardianAddressShared}
+                </p>
+              )}
             </article>
           ))}
+        </div>
+      )}
+
+      {/* Admin Full Tuition Data Modal */}
+      {inspectTuition && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/55 sm:backdrop-blur-sm overscroll-contain"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setInspectTuition(null);
+          }}
+        >
+          <div className="glass-panel-strong w-full max-w-xl rounded-3xl p-5 sm:p-6 space-y-4 relative max-h-[92dvh] overflow-y-auto overscroll-contain">
+            <button
+              type="button"
+              onClick={() => setInspectTuition(null)}
+              aria-label="Close tuition detail"
+              className="btn-glass-3d absolute top-4 right-4 w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="space-y-1 pr-9">
+              <p className="text-xs font-semibold text-[var(--accent)]">
+                {inspectTuition.status.toUpperCase()} · {inspectTuition.area}
+              </p>
+              <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
+                {inspectTuition.studentClass} · {inspectTuition.curriculum}
+              </h2>
+            </div>
+
+            <div className="glass-subtle rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <p><strong>Guardian:</strong> {inspectTuition.guardianName || '—'}</p>
+              <p>
+                <strong>Phone:</strong>{' '}
+                {inspectTuition.guardianPhone ? (
+                  <a
+                    href={toTelHref(inspectTuition.guardianPhone)}
+                    className="font-mono-nums text-[var(--accent)] hover:underline inline-flex items-center gap-1"
+                  >
+                    <PhoneCall className="w-3 h-3" aria-hidden="true" />
+                    {inspectTuition.guardianPhone}
+                  </a>
+                ) : '—'}
+              </p>
+              <p><strong>Student:</strong> {inspectTuition.studentName || '—'} ({inspectTuition.studentGender || '—'})</p>
+              <p><strong>Students #:</strong> {inspectTuition.numberOfStudents ?? 1}</p>
+              <p><strong>School:</strong> {inspectTuition.studentSchool || '—'}</p>
+              <p><strong>Subjects:</strong> {inspectTuition.subjects.join(', ')}</p>
+              <p><strong>Schedule:</strong> {inspectTuition.daysPerWeek} d/wk · {inspectTuition.duration}</p>
+              <p><strong>Time:</strong> {inspectTuition.preferredTime || '—'}</p>
+              <p><strong>Start:</strong> {inspectTuition.startDate || '—'}</p>
+              <p>
+                <strong>Salary:</strong> {formatCurrencyBDT(inspectTuition.salary, lang)}
+                {inspectTuition.salaryNegotiable ? ' (Neg.)' : ''}
+              </p>
+              <p className="sm:col-span-2"><strong>Landmark:</strong> {inspectTuition.addressHint || '—'}</p>
+              <p className="sm:col-span-2"><strong>Full Address:</strong> {inspectTuition.fullAddress || '—'}</p>
+              {typeof inspectTuition.locationLat === 'number' && typeof inspectTuition.locationLng === 'number' && (
+                <p className="sm:col-span-2 flex flex-wrap items-center gap-2 pt-1">
+                  <MapPin className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                  <span className="font-mono-nums">
+                    {formatCoordinates(inspectTuition.locationLat, inspectTuition.locationLng)}
+                    {inspectTuition.locationAccuracy ? ` (±${inspectTuition.locationAccuracy}m)` : ''}
+                  </span>
+                  <a
+                    href={buildGoogleMapsUrl(inspectTuition.locationLat, inspectTuition.locationLng)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] hover:underline"
+                  >
+                    Open Maps <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  </a>
+                </p>
+              )}
+              {inspectTuition.notes && (
+                <p className="sm:col-span-2 pt-2 border-t border-[var(--border-glass)]">
+                  <strong>Notes:</strong> {inspectTuition.notes}
+                </p>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -510,6 +901,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/55 sm:backdrop-blur-sm overscroll-contain"
           role="dialog"
           aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setInspectDoc(null);
+          }}
         >
           <div className="glass-panel-strong w-full max-w-2xl rounded-3xl p-5 sm:p-6 space-y-4 relative max-h-[92dvh] overflow-y-auto overscroll-contain">
             <button

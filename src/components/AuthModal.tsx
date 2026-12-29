@@ -117,6 +117,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => clearRecaptcha();
   }, []);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPin('');
+        setConfirmPin('');
+        setOtp('');
+        setMode('login');
+        setForgotStep('phone');
+        setLocalError(null);
+        clearRecaptcha();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   const handleClose = () => {
     setPin('');
     setConfirmPin('');
@@ -350,6 +368,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
     >
       <div className="glass-panel-strong w-full max-w-md rounded-3xl p-5 sm:p-7 space-y-4 relative max-h-[92dvh] overflow-y-auto overscroll-contain">
         <button

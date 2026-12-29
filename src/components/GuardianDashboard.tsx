@@ -3,8 +3,12 @@ import {
   Bell,
   Check,
   Clock,
+  Crosshair,
+  ExternalLink,
   Eye,
   Lock,
+  MapPin,
+  Pencil,
   PhoneCall,
   Trash2,
   X,
@@ -15,7 +19,10 @@ import {
   GuardianSession,
   GuardianTuitionRecord,
   Language,
+  StudentGender,
   TuitionApplication,
+  TuitionPostInput,
+  TuitionStatus,
 } from '../types';
 import { getCopy } from '../i18n/translations';
 import {
@@ -26,6 +33,7 @@ import {
 } from '../data/seed';
 import {
   buildAutoTuitionTitle,
+  buildTuitionShareUrl,
   formatCurrencyBDT,
   formatRemainingTime,
   isContactWindowExpired,
@@ -33,6 +41,12 @@ import {
   toTelHref,
   validateTuitionPostInput,
 } from '../utils/rules';
+import {
+  buildGoogleMapsUrl,
+  DetectedLocation,
+  formatCoordinates,
+} from '../utils/location';
+import { ShareLinkBar } from './ShareLinkBar';
 
 interface GuardianDashboardProps {
   lang: Language;
@@ -41,22 +55,21 @@ interface GuardianDashboardProps {
   applications: TuitionApplication[];
   notifications: GuardianNotification[];
   nowMs: number;
+  userLocation: DetectedLocation | null;
+  locating: boolean;
+  onRefreshLocation: () => Promise<DetectedLocation | null>;
   onRequireAuth: () => void;
-  onPostTuition: (data: {
-    title: string;
-    studentClass: string;
-    curriculum: string;
-    subjects: string[];
-    area: string;
-    addressHint: string;
-    daysPerWeek: number;
-    duration: string;
-    salary: number;
-    genderPreference: GenderPreference;
-    notes: string;
-    guardianPhone: string;
-    fullAddress: string;
-  }) => Promise<void>;
+  onPostTuition: (data: TuitionPostInput) => Promise<void>;
+  onUpdateTuition: (
+    tuitionId: string,
+    guardianPhoneKey: string,
+    data: TuitionPostInput
+  ) => Promise<void>;
+  onUpdateTuitionStatus: (
+    tuitionId: string,
+    guardianPhoneKey: string,
+    status: TuitionStatus
+  ) => Promise<void>;
   onDeleteTuition: (tuitionId: string, guardianPhoneKey?: string) => Promise<void>;
   onRespondApp: (app: TuitionApplication, decision: 'accepted' | 'declined') => Promise<void>;
   onConfirmContact: (app: TuitionApplication) => Promise<void>;
@@ -70,8 +83,13 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
   applications,
   notifications,
   nowMs,
+  userLocation,
+  locating,
+  onRefreshLocation,
   onRequireAuth,
   onPostTuition,
+  onUpdateTuition,
+  onUpdateTuitionStatus,
   onDeleteTuition,
   onRespondApp,
   onConfirmContact,
@@ -80,29 +98,56 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
   const t = getCopy(lang);
   const bn = lang === 'bn';
   const [tab, setTab] = useState<'post' | 'status' | 'notifications'>('post');
-
-  // Applicant profile review modal
+  const [editingPost, setEditingPost] = useState<GuardianTuitionRecord | null>(null);
   const [profileApp, setProfileApp] = useState<TuitionApplication | null>(null);
 
-  // Post form state
+  // Full Tuition Post Form State
+  const [guardianName, setGuardianName] = useState(guardianSession?.name ?? '');
+  const [studentName, setStudentName] = useState('');
+  const [studentGender, setStudentGender] = useState<StudentGender>('male');
+  const [studentSchool, setStudentSchool] = useState('');
+  const [numberOfStudents, setNumberOfStudents] = useState(1);
   const [studentClass, setStudentClass] = useState(STUDENT_CLASSES[5]);
   const [curriculum, setCurriculum] = useState(CURRICULUMS[0]);
   const [subjects, setSubjects] = useState<string[]>(['Biology']);
-  const [area, setArea] = useState(CHATTOGRAM_AREAS[0]);
+  const [area, setArea] = useState(userLocation?.nearestArea ?? CHATTOGRAM_AREAS[0]);
   const [addressHint, setAddressHint] = useState('');
   const [daysPerWeek, setDaysPerWeek] = useState(3);
   const [duration, setDuration] = useState('1.5 hours');
+  const [preferredTime, setPreferredTime] = useState('');
+  const [startDate, setStartDate] = useState('');
   const [salary, setSalary] = useState(7500);
+  const [salaryNegotiable, setSalaryNegotiable] = useState(false);
   const [genderPreference, setGenderPreference] = useState<GenderPreference>('any');
   const [guardianPhone, setGuardianPhone] = useState(guardianSession?.phone ?? '');
   const [fullAddress, setFullAddress] = useState('');
   const [notes, setNotes] = useState('');
+  const [capturedLoc, setCapturedLoc] = useState<DetectedLocation | null>(userLocation);
 
   useEffect(() => {
-    if (guardianSession?.phone) {
-      setGuardianPhone(guardianSession.phone);
+    if (guardianSession && !editingPost) {
+      if (guardianSession.phone) setGuardianPhone(guardianSession.phone);
+      if (guardianSession.name && !guardianName) setGuardianName(guardianSession.name);
     }
-  }, [guardianSession]);
+  }, [guardianSession, editingPost]);
+
+  useEffect(() => {
+    if (userLocation && !editingPost && !capturedLoc) {
+      setCapturedLoc(userLocation);
+      if (userLocation.nearestArea) {
+        setArea(userLocation.nearestArea);
+      }
+    }
+  }, [userLocation, editingPost, capturedLoc]);
+
+  useEffect(() => {
+    if (!profileApp) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setProfileApp(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [profileApp]);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -110,6 +155,73 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const resetForm = () => {
+    setEditingPost(null);
+    setGuardianName(guardianSession?.name ?? '');
+    setStudentName('');
+    setStudentGender('male');
+    setStudentSchool('');
+    setNumberOfStudents(1);
+    setStudentClass(STUDENT_CLASSES[5]);
+    setCurriculum(CURRICULUMS[0]);
+    setSubjects(['Biology']);
+    setArea(userLocation?.nearestArea ?? CHATTOGRAM_AREAS[0]);
+    setAddressHint('');
+    setDaysPerWeek(3);
+    setDuration('1.5 hours');
+    setPreferredTime('');
+    setStartDate('');
+    setSalary(7500);
+    setSalaryNegotiable(false);
+    setGenderPreference('any');
+    setGuardianPhone(guardianSession?.phone ?? '');
+    setFullAddress('');
+    setNotes('');
+    setCapturedLoc(userLocation);
+    setErrors({});
+  };
+
+  const startEditPost = (post: GuardianTuitionRecord) => {
+    setEditingPost(post);
+    setGuardianName(post.guardianName ?? guardianSession?.name ?? '');
+    setStudentName(post.studentName ?? '');
+    setStudentGender(post.studentGender ?? 'male');
+    setStudentSchool(post.studentSchool ?? '');
+    setNumberOfStudents(post.numberOfStudents ?? 1);
+    setStudentClass(post.studentClass);
+    setCurriculum(post.curriculum);
+    setSubjects(post.subjects);
+    setArea(post.area);
+    setAddressHint(post.addressHint);
+    setDaysPerWeek(post.daysPerWeek);
+    setDuration(post.duration);
+    setPreferredTime(post.preferredTime ?? '');
+    setStartDate(post.startDate ?? '');
+    setSalary(post.salary);
+    setSalaryNegotiable(Boolean(post.salaryNegotiable));
+    setGenderPreference(post.genderPreference);
+    setGuardianPhone(post.guardianPhone);
+    setFullAddress(post.fullAddress);
+    setNotes(post.notes);
+    if (typeof post.locationLat === 'number' && typeof post.locationLng === 'number') {
+      setCapturedLoc({
+        lat: post.locationLat,
+        lng: post.locationLng,
+        accuracyMeters: post.locationAccuracy ?? null,
+        nearestArea: post.locationNearestArea ?? post.area,
+        distanceKm: null,
+        capturedAtMs: post.locationCapturedAtMs ?? Date.now(),
+        capturedAtIso: new Date(post.locationCapturedAtMs ?? Date.now()).toISOString(),
+      });
+    } else {
+      setCapturedLoc(userLocation);
+    }
+    setErrors({});
+    setSuccessMsg(null);
+    setTab('post');
+    window.scrollTo(0, 0);
+  };
 
   const toggleSubject = (subj: string) => {
     setSubjects((prev) =>
@@ -119,6 +231,16 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
         ? [...prev, subj]
         : prev
     );
+  };
+
+  const handleCaptureGps = async () => {
+    const loc = await onRefreshLocation();
+    if (loc) {
+      setCapturedLoc(loc);
+      if (loc.nearestArea) {
+        setArea(loc.nearestArea);
+      }
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -149,31 +271,53 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
 
     const normalized = normalizeBdPhone(guardianPhone);
     const autoTitle = buildAutoTuitionTitle(studentClass, subjects, area);
+    const payload: TuitionPostInput = {
+      title: autoTitle,
+      studentClass,
+      curriculum,
+      subjects,
+      area,
+      addressHint,
+      daysPerWeek: Number(daysPerWeek),
+      duration,
+      salary: Number(salary),
+      genderPreference,
+      notes,
+      guardianPhone: normalized,
+      fullAddress,
+      guardianName,
+      studentName,
+      studentGender,
+      studentSchool,
+      preferredTime,
+      salaryNegotiable,
+      startDate,
+      numberOfStudents: Number(numberOfStudents),
+      locationNearestArea: capturedLoc?.nearestArea ?? area,
+      ...(capturedLoc
+        ? {
+            locationLat: capturedLoc.lat,
+            locationLng: capturedLoc.lng,
+            locationAccuracy: capturedLoc.accuracyMeters ?? undefined,
+            locationCapturedAtMs: capturedLoc.capturedAtMs,
+          }
+        : {}),
+    };
+
     setErrors({});
     setSubmitting(true);
     try {
-      await onPostTuition({
-        title: autoTitle,
-        studentClass,
-        curriculum,
-        subjects,
-        area,
-        addressHint,
-        daysPerWeek: Number(daysPerWeek),
-        duration,
-        salary: Number(salary),
-        genderPreference,
-        notes,
-        guardianPhone: normalized,
-        fullAddress,
-      });
-      setAddressHint('');
-      setFullAddress('');
-      setNotes('');
-      setSuccessMsg(t.guardianDash.postedSuccess);
+      if (editingPost) {
+        await onUpdateTuition(editingPost.id, editingPost.guardianPhoneKey, payload);
+        setSuccessMsg(bn ? 'টিউশন আপডেট হয়েছে।' : 'Tuition updated.');
+      } else {
+        await onPostTuition(payload);
+        setSuccessMsg(t.guardianDash.postedSuccess);
+      }
+      resetForm();
       setTab('status');
     } catch (err) {
-      setErrors({ submit: err instanceof Error ? err.message : 'Failed to publish post.' });
+      setErrors({ submit: err instanceof Error ? err.message : 'Failed to save tuition.' });
     } finally {
       setSubmitting(false);
     }
@@ -189,15 +333,19 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
     }
   };
 
+  const activeMapsUrl = buildGoogleMapsUrl(capturedLoc?.lat, capturedLoc?.lng);
+
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      <div className="space-y-1">
-        <h1 className="font-display text-3xl font-bold text-[var(--text-primary)]">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
           {t.guardianDash.title}
         </h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          {t.guardianDash.subtitle}
-        </p>
+        {guardianSession && (
+          <p className="text-xs sm:text-sm font-medium text-[var(--text-secondary)]">
+            {guardianSession.name} · <span className="font-mono-nums">{guardianSession.phone}</span>
+          </p>
+        )}
       </div>
 
       {!guardianSession ? (
@@ -217,747 +365,1017 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
           </button>
         </div>
       ) : (
-      <>
-
-      {/* Segmented Tabs */}
-      <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl glass-subtle max-w-full">
-        <button
-          type="button"
-          onClick={() => setTab('post')}
-          className={`px-4 py-2 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-            tab === 'post'
-              ? 'btn-glass-primary'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          {bn ? 'সরাসরি টিউশন পোস্ট' : 'Post Tuition'}
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('status')}
-          className={`px-4 py-2 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-            tab === 'status'
-              ? 'btn-glass-primary'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          {bn ? 'স্ট্যাটাস ও আবেদন' : 'Status & Requests'} ({applications.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setTab('notifications');
-          }}
-          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-            tab === 'notifications'
-              ? 'btn-glass-primary'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          <Bell className="w-4 h-4" aria-hidden="true" />
-          <span>{bn ? 'নোটিফিকেশন' : 'Notifications'}</span>
-          {unreadCount > 0 && (
-            <span className="font-mono-nums text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-red-600 text-white">
-              {unreadCount}
-            </span>
-          )}
-        </button>
-      </div>
-
-      {successMsg && (
-        <div className="glass-panel rounded-2xl px-4 py-3.5 text-sm text-[var(--accent)] font-medium">
-          {successMsg}
-        </div>
-      )}
-
-      {/* TAB 1: Direct Post Tuition (No Login Needed) */}
-      {tab === 'post' && (
-        <form onSubmit={handleSubmit} className="glass-panel rounded-3xl p-6 sm:p-8 space-y-6">
-          <div className="space-y-0.5">
-            <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-              {t.guardianDash.formTitle}
-            </h2>
-            <p className="text-xs text-[var(--text-secondary)]">
-              {bn
-                ? 'একসেপ্ট না করা পর্যন্ত নম্বর ও ঠিকানা গোপন থাকবে।'
-                : 'Phone & full address stay private until you accept.'}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label htmlFor="g-class" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.guardianDash.studentClass} *
-              </label>
-              <select
-                id="g-class"
-                value={studentClass}
-                onChange={(e) => setStudentClass(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-              >
-                {STUDENT_CLASSES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="g-curriculum" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.guardianDash.curriculum} *
-              </label>
-              <select
-                id="g-curriculum"
-                value={curriculum}
-                onChange={(e) => setCurriculum(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-              >
-                {CURRICULUMS.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="g-area" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.guardianDash.area} *
-              </label>
-              <select
-                id="g-area"
-                value={area}
-                onChange={(e) => setArea(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-              >
-                {CHATTOGRAM_AREAS.map((a) => (
-                  <option key={a} value={a}>{a}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="g-hint" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.guardianDash.addressHint}
-              </label>
-              <input
-                id="g-hint"
-                type="text"
-                value={addressHint}
-                onChange={(e) => setAddressHint(e.target.value)}
-                placeholder={bn ? 'যেমন: রোড ৩, মসজিদের পাশে' : 'Road 3, near mosque'}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="g-days" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.guardianDash.daysPerWeek} *
-              </label>
-              <input
-                id="g-days"
-                type="number"
-                min={1}
-                max={7}
-                value={daysPerWeek}
-                onChange={(e) => setDaysPerWeek(Number(e.target.value))}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
-              />
-              {errors.daysPerWeek && (
-                <p className="text-xs text-red-700">{errors.daysPerWeek}</p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="g-duration" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.guardianDash.duration}
-              </label>
-              <input
-                id="g-duration"
-                type="text"
-                value={duration}
-                onChange={(e) => setDuration(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="g-salary" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.guardianDash.salary} *
-              </label>
-              <input
-                id="g-salary"
-                type="number"
-                min={500}
-                max={200000}
-                value={salary}
-                onChange={(e) => setSalary(Number(e.target.value))}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
-              />
-              {errors.salary && <p className="text-xs text-red-700">{errors.salary}</p>}
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="g-gender" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.guardianDash.genderPref}
-              </label>
-              <select
-                id="g-gender"
-                value={genderPreference}
-                onChange={(e) => setGenderPreference(e.target.value as GenderPreference)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-              >
-                <option value="any">{t.tuitionBoard.allGenders}</option>
-                <option value="male">{t.tuitionBoard.maleOnly}</option>
-                <option value="female">{t.tuitionBoard.femaleOnly}</option>
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="g-phone" className="text-sm font-medium text-[var(--text-primary)]">
-                {bn ? 'মোবাইল নম্বর *' : 'Mobile Number *'}
-              </label>
-              <input
-                id="g-phone"
-                type="tel"
-                inputMode="tel"
-                value={guardianPhone}
-                onChange={(e) => setGuardianPhone(e.target.value)}
-                placeholder="017XXXXXXXX"
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-              />
-              {errors.guardianPhone && (
-                <p className="text-xs text-red-700">{errors.guardianPhone}</p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="g-fulladdr" className="text-sm font-medium text-[var(--text-primary)]">
-                {bn ? 'পূর্ণ ঠিকানা (গোপন থাকবে)' : 'Full Address (Private)'}
-              </label>
-              <input
-                id="g-fulladdr"
-                type="text"
-                value={fullAddress}
-                onChange={(e) => setFullAddress(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <span className="text-sm font-medium text-[var(--text-primary)] block">
-              {t.guardianDash.subjects} *
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {SUBJECT_OPTIONS.map((subj) => {
-                const active = subjects.includes(subj);
-                return (
-                  <button
-                    key={subj}
-                    type="button"
-                    onClick={() => toggleSubject(subj)}
-                    className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
-                      active
-                        ? 'btn-glass-primary'
-                        : 'btn-glass-3d text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {subj}
-                  </button>
-                );
-              })}
-            </div>
-            {errors.subjects && <p className="text-xs text-red-700">{errors.subjects}</p>}
-          </div>
-
-          <div className="space-y-1.5">
-            <label htmlFor="g-notes" className="text-sm font-medium text-[var(--text-primary)]">
-              {t.guardianDash.notes}
-            </label>
-            <textarea
-              id="g-notes"
-              rows={3}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-            />
-          </div>
-
-          {errors.submit && (
-            <p className="text-xs text-red-700">{errors.submit}</p>
-          )}
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className="btn-glass-primary px-7 py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
-          >
-            {submitting ? t.guardianDash.posting : t.guardianDash.submitPost}
-          </button>
-        </form>
-      )}
-
-      {/* TAB 2: Status & Tutor Applications */}
-      {tab === 'status' && guardianSession && (
-        <div className="space-y-8">
-          {/* Posted Tuitions */}
-          <section className="space-y-3">
-            <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
-              {bn ? `আমার পোস্টকৃত টিউশনসমূহ (${myTuitions.length})` : `My Posted Tuitions (${myTuitions.length})`}
-            </h2>
-            {myTuitions.length === 0 ? (
-              <div className="glass-panel rounded-2xl p-8 text-center text-sm text-[var(--text-secondary)]">
-                {bn
-                  ? 'এই মোবাইল নম্বরে কোনো টিউশন পোস্ট পাওয়া যায়নি।'
-                  : 'No tuition posts found for this mobile number.'}
-              </div>
-            ) : (
-              myTuitions.map((job) => (
-                <article
-                  key={job.id}
-                  className="glass-panel list-card-perf rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 min-w-0"
-                >
-                  <div className="space-y-1">
-                    <p className="text-xs font-semibold text-[var(--accent)]">
-                      {job.status === 'matched'
-                        ? bn
-                          ? 'স্ট্যাটাস: টিউটর চূড়ান্ত (Matched)'
-                          : 'Status: Matched'
-                        : job.status === 'closed'
-                        ? bn
-                          ? 'স্ট্যাটাস: বন্ধ (Closed)'
-                          : 'Status: Closed'
-                        : bn
-                        ? 'স্ট্যাটাস: উন্মুক্ত (Open)'
-                        : 'Status: Open'}
-                    </p>
-                    <h3 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-                      {job.title}
-                    </h3>
-                    <p className="text-xs text-[var(--text-secondary)]">
-                      {job.area} · {job.studentClass} · {job.subjects.join(' · ')} ·{' '}
-                      {formatCurrencyBDT(job.salary, lang)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteTuition(job.id, job.guardianPhoneKey)}
-                    className="btn-glass-danger min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer self-start sm:self-center"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{t.admin.delete}</span>
-                  </button>
-                </article>
-              ))
-            )}
-          </section>
-
-          {/* Applications Received */}
-          <section className="space-y-3">
-            <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
-              {bn
-                ? `প্রাপ্ত টিউটর আবেদনসমূহ (${applications.length})`
-                : `Tutor Applications Received (${applications.length})`}
-            </h2>
-            {applications.length === 0 ? (
-              <div className="glass-panel rounded-2xl p-8 text-center text-sm text-[var(--text-secondary)]">
-                {t.guardianDash.noRequests}
-              </div>
-            ) : (
-              applications.map((app) => {
-                const isAccepted = app.status === 'accepted';
-                const contactExpired = isContactWindowExpired(app, nowMs);
-                const remainingMs =
-                  isAccepted &&
-                  !app.contactConfirmed &&
-                  typeof app.contactWindowUntilMs === 'number' &&
-                  app.contactWindowUntilMs > nowMs
-                    ? app.contactWindowUntilMs - nowMs
-                    : 0;
-                const telHref = toTelHref(app.tutorPhoneShared);
-
-                return (
-                  <article key={app.id} className="glass-panel list-card-perf rounded-2xl p-4 sm:p-6 space-y-4 min-w-0">
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                      <div className="flex items-start gap-4">
-                        <img
-                          src={app.tutorPhotoUrl}
-                          alt={app.tutorName}
-                          referrerPolicy="no-referrer"
-                          className="w-16 h-16 rounded-2xl object-cover object-top shrink-0 border border-[var(--border-glass)]"
-                        />
-                        <div className="space-y-1">
-                          <p className="text-xs text-[var(--accent)] font-medium">
-                            {app.tuitionTitle}
-                          </p>
-                          <h3 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-                            {app.tutorName}
-                          </h3>
-                          <p className="text-xs text-[var(--text-secondary)]">
-                            CMC · {app.tutorYear} ({app.tutorBatch}) · {app.tutorCourse}
-                          </p>
-                          <p className="text-xs text-[var(--text-muted)]">
-                            {app.tutorSubjects.join(' · ')}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-col sm:items-end gap-2">
-                        <span className="text-xs font-semibold text-[var(--text-secondary)] whitespace-nowrap">
-                          {isAccepted
-                            ? t.guardianDash.acceptedLabel
-                            : app.status === 'declined'
-                            ? t.guardianDash.declinedLabel
-                            : t.guardianDash.pendingLabel}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setProfileApp(app)}
-                          className="btn-glass-3d inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{bn ? 'পূর্ণ প্রোফাইল' : 'Full Profile'}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {app.message && (
-                      <p className="text-xs text-[var(--text-secondary)] glass-subtle rounded-xl p-3">
-                        “{app.message}”
-                      </p>
-                    )}
-
-                    {/* 24h contact window timer for accepted applications */}
-                    {isAccepted && !app.contactConfirmed && (
-                      <div
-                        className={`rounded-xl px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
-                          contactExpired
-                            ? 'bg-red-500/10 text-red-800'
-                            : 'bg-amber-500/10 text-amber-900'
-                        }`}
-                      >
-                        <span className="inline-flex items-center gap-1.5 font-medium">
-                          <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          {contactExpired
-                            ? bn
-                              ? '২৪ ঘন্টা শেষ — টিউশনটি পুনরায় উন্মুক্ত'
-                              : '24h expired — job re-opened'
-                            : bn
-                            ? `যোগাযোগ করুন: ${formatRemainingTime(remainingMs)}`
-                            : `Contact within: ${formatRemainingTime(remainingMs)}`}
-                        </span>
-                        {!contactExpired && (
-                          <button
-                            type="button"
-                            disabled={actionBusyId === app.id}
-                            onClick={async () => {
-                              setActionBusyId(app.id);
-                              try {
-                                await onConfirmContact(app);
-                              } finally {
-                                setActionBusyId(null);
-                              }
-                            }}
-                            className="btn-glass-primary px-3.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer disabled:opacity-60"
-                          >
-                            {bn ? 'যোগাযোগ করেছি' : 'Mark Contacted'}
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {isAccepted && app.contactConfirmed && (
-                      <p className="text-xs font-semibold text-[var(--accent)]">
-                        {bn ? '✓ যোগাযোগ নিশ্চিত হয়েছে' : '✓ Contact confirmed'}
-                      </p>
-                    )}
-
-                    <div className="pt-3 border-t border-[var(--border-glass)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      {isAccepted && app.tutorPhoneShared ? (
-                        <div className="flex flex-wrap items-center gap-3">
-                          <p className="text-sm font-mono-nums font-semibold text-[var(--accent)]">
-                            {t.guardianDash.tutorSharedPhone}: {app.tutorPhoneShared}
-                          </p>
-                          {telHref && (
-                            <a
-                              href={telHref}
-                              onClick={() => {
-                                if (!app.contactConfirmed) {
-                                  void onConfirmContact(app);
-                                }
-                              }}
-                              className="btn-glass-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold"
-                            >
-                              <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>{bn ? 'কল করুন' : 'Call'}</span>
-                            </a>
-                          )}
-                        </div>
-                      ) : (
-                        <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-                          <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{t.guardianDash.phoneHiddenNote}</span>
-                        </p>
-                      )}
-
-                      {app.status === 'pending' && (
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={actionBusyId === app.id}
-                            onClick={() => handleDecision(app, 'accepted')}
-                            className="btn-glass-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60 cursor-pointer"
-                          >
-                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{t.guardianDash.acceptBtn}</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={actionBusyId === app.id}
-                            onClick={() => handleDecision(app, 'declined')}
-                            className="btn-glass-danger inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60 cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{t.guardianDash.declineBtn}</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </article>
-                );
-              })
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* TAB 3: Real-time Notifications */}
-      {tab === 'notifications' && guardianSession && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
-              {bn ? 'নোটিফিকেশন ইনবক্স' : 'Notifications'}
-            </h2>
-            {unreadCount > 0 && (
-              <button
-                type="button"
-                onClick={onMarkNotificationsRead}
-                className="btn-glass-3d px-3.5 py-2 rounded-xl text-xs font-semibold text-[var(--accent)] cursor-pointer"
-              >
-                {bn ? 'সব পড়া হয়েছে' : 'Mark all read'}
-              </button>
-            )}
-          </div>
-
-          {notifications.length === 0 ? (
-            <div className="glass-panel rounded-2xl p-8 text-center text-sm text-[var(--text-secondary)]">
-              {bn ? 'কোনো নোটিফিকেশন নেই।' : 'No notifications yet.'}
-            </div>
-          ) : (
-            notifications.map((n) => {
-              const relatedApp = applications.find((a) => a.id === n.applicationId);
-              return (
-                <article
-                  key={n.id}
-                  className={`glass-panel rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                    !n.read ? 'ring-2 ring-[var(--accent)]/60' : ''
-                  }`}
-                >
-                  <div className="space-y-1">
-                    <p className="text-xs font-semibold text-[var(--accent)]">
-                      {!n.read
-                        ? bn
-                          ? 'নতুন আবেদন'
-                          : 'New Application'
-                        : bn
-                        ? 'পড়া হয়েছে'
-                        : 'Read'}
-                    </p>
-                    <p className="text-sm font-semibold text-[var(--text-primary)]">
-                      {bn
-                        ? `${n.tutorName} (${n.tutorYear}, ${n.tutorCourse}) আপনার টিউশনে আবেদন করেছেন`
-                        : `${n.tutorName} (${n.tutorYear}, ${n.tutorCourse}) applied to your tuition`}
-                    </p>
-                    <p className="text-xs text-[var(--text-secondary)]">{n.tuitionTitle}</p>
-                  </div>
-                  {relatedApp && (
-                    <button
-                      type="button"
-                      onClick={() => setProfileApp(relatedApp)}
-                      className="btn-glass-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer self-start sm:self-center"
-                    >
-                      <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{bn ? 'প্রোফাইল দেখে সিদ্ধান্ত নিন' : 'Review Profile'}</span>
-                    </button>
-                  )}
-                </article>
-              );
-            })
-          )}
-        </div>
-      )}
-
-      {/* Focused Applicant Tutor Profile Modal */}
-      {profileApp && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/55 sm:backdrop-blur-sm overscroll-contain"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="glass-panel-strong w-full max-w-lg rounded-3xl p-5 sm:p-7 space-y-5 relative max-h-[92dvh] overflow-y-auto overscroll-contain">
+        <>
+          {/* Segmented Tabs */}
+          <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl glass-subtle max-w-full">
             <button
               type="button"
-              onClick={() => setProfileApp(null)}
-              aria-label="Close applicant profile"
-              className="btn-glass-3d absolute top-4 right-4 w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer"
+              onClick={() => setTab('post')}
+              className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                tab === 'post'
+                  ? 'btn-glass-primary'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
             >
-              <X className="w-4 h-4" />
+              {editingPost
+                ? bn
+                  ? 'টিউশন এডিট'
+                  : 'Edit Tuition'
+                : bn
+                ? 'টিউশন পোস্ট'
+                : 'Post Tuition'}
             </button>
-
-            <div className="flex items-start gap-4 pr-8">
-              <img
-                src={profileApp.tutorPhotoUrl}
-                alt={profileApp.tutorName}
-                referrerPolicy="no-referrer"
-                className="w-20 h-20 rounded-2xl object-cover object-top shrink-0 border border-[var(--border-glass)]"
-              />
-              <div className="space-y-1">
-                <p className="text-xs font-semibold text-[var(--accent)]">
-                  {profileApp.tutorVerified
-                    ? bn
-                      ? 'ভেরিফায়েড সিএমসি টিউটর'
-                      : 'Verified CMC Tutor'
-                    : bn
-                    ? 'যাচাইয়ের অপেক্ষায়'
-                    : 'Pending Verification'}
-                </p>
-                <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
-                  {profileApp.tutorName}
-                </h2>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Chittagong Medical College · {profileApp.tutorYear} ({profileApp.tutorBatch}) · {profileApp.tutorCourse}
-                </p>
-              </div>
-            </div>
-
-            <div className="glass-subtle rounded-2xl p-4 space-y-2 text-xs">
-              <p>
-                <span className="font-semibold text-[var(--text-primary)]">
-                  {bn ? 'বিষয়সমূহ: ' : 'Subjects: '}
+            <button
+              type="button"
+              onClick={() => setTab('status')}
+              className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                tab === 'status'
+                  ? 'btn-glass-primary'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {bn ? 'আমার পোস্ট ও আবেদন' : 'My Posts & Requests'} ({applications.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('notifications')}
+              className={`min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                tab === 'notifications'
+                  ? 'btn-glass-primary'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Bell className="w-4 h-4" aria-hidden="true" />
+              <span>{bn ? 'নোটিফিকেশন' : 'Notifications'}</span>
+              {unreadCount > 0 && (
+                <span className="font-mono-nums text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-red-600 text-white">
+                  {unreadCount}
                 </span>
-                <span className="text-[var(--text-secondary)]">
-                  {profileApp.tutorSubjects.join(', ')}
-                </span>
-              </p>
-              <p>
-                <span className="font-semibold text-[var(--text-primary)]">
-                  {bn ? 'লিঙ্গ: ' : 'Gender: '}
-                </span>
-                <span className="text-[var(--text-secondary)]">
-                  {profileApp.tutorGender === 'female'
-                    ? bn
-                      ? 'মহিলা'
-                      : 'Female'
-                    : bn
-                    ? 'পুরুষ'
-                    : 'Male'}
-                </span>
-              </p>
-              {profileApp.tutorPreferredAreas && profileApp.tutorPreferredAreas.length > 0 && (
-                <p>
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    {bn ? 'এলাকা: ' : 'Areas: '}
-                  </span>
-                  <span className="text-[var(--text-secondary)]">
-                    {profileApp.tutorPreferredAreas.join(', ')}
-                  </span>
-                </p>
               )}
-              {typeof profileApp.tutorExpectedSalary === 'number' &&
-                profileApp.tutorExpectedSalary > 0 && (
+            </button>
+          </div>
+
+          {successMsg && (
+            <div className="glass-panel rounded-2xl px-4 py-3.5 text-sm text-[var(--accent)] font-medium">
+              {successMsg}
+            </div>
+          )}
+
+          {/* TAB 1: Post / Edit Tuition with Full Data + GPS Record */}
+          {tab === 'post' && (
+            <form onSubmit={handleSubmit} className="glass-panel rounded-3xl p-5 sm:p-8 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+                  {editingPost
+                    ? bn
+                      ? 'টিউশনের তথ্য আপডেট করুন'
+                      : 'Update Tuition Details'
+                    : t.guardianDash.formTitle}
+                </h2>
+                {editingPost && (
+                  <button
+                    type="button"
+                    onClick={resetForm}
+                    className="btn-glass-3d min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    {bn ? 'নতুন পোস্টে ফিরুন' : 'Cancel Edit'}
+                  </button>
+                )}
+              </div>
+
+              {/* GPS Location Record Box */}
+              <div className="glass-subtle rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5 text-xs min-w-0">
+                  <p className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                    <MapPin className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                    <span>{bn ? 'GPS লোকেশন রেকর্ড (গোপন থাকবে)' : 'GPS Location Record (Private)'}</span>
+                  </p>
+                  {capturedLoc ? (
+                    <p className="font-mono-nums text-[var(--text-secondary)] break-all">
+                      {capturedLoc.nearestArea ? `${capturedLoc.nearestArea} · ` : ''}
+                      {formatCoordinates(capturedLoc.lat, capturedLoc.lng)}
+                      {capturedLoc.accuracyMeters ? ` (±${capturedLoc.accuracyMeters}m)` : ''}
+                    </p>
+                  ) : (
+                    <p className="text-[var(--text-muted)]">
+                      {bn ? 'এখনো লোকেশন রেকর্ড করা হয়নি।' : 'Not captured yet.'}
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {activeMapsUrl && (
+                    <a
+                      href={activeMapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-glass-3d min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--text-primary)]"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                      <span>{bn ? 'ম্যাপ' : 'Map'}</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    disabled={locating}
+                    onClick={handleCaptureGps}
+                    className="btn-glass-primary min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                  >
+                    <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {locating
+                        ? bn
+                          ? 'নেওয়া হচ্ছে...'
+                          : 'Detecting...'
+                        : capturedLoc
+                        ? bn
+                          ? 'আপডেট GPS'
+                          : 'Refresh GPS'
+                        : bn
+                        ? 'লোকেশন নিন'
+                        : 'Capture GPS'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label htmlFor="g-name" className="text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'গার্ডিয়ানের নাম (গোপন)' : 'Guardian Name (Private)'}
+                  </label>
+                  <input
+                    id="g-name"
+                    type="text"
+                    value={guardianName}
+                    onChange={(e) => setGuardianName(e.target.value)}
+                    placeholder={bn ? 'পূর্ণ নাম' : 'Full name'}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-phone" className="text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'মোবাইল নম্বর (গোপন) *' : 'Mobile Number (Private) *'}
+                  </label>
+                  <input
+                    id="g-phone"
+                    type="tel"
+                    inputMode="tel"
+                    value={guardianPhone}
+                    onChange={(e) => setGuardianPhone(e.target.value)}
+                    placeholder="017XXXXXXXX"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  />
+                  {errors.guardianPhone && (
+                    <p className="text-xs text-red-700">{errors.guardianPhone}</p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-student-name" className="text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'শিক্ষার্থীর নাম (গোপন)' : 'Student Name (Private)'}
+                  </label>
+                  <input
+                    id="g-student-name"
+                    type="text"
+                    value={studentName}
+                    onChange={(e) => setStudentName(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-student-school" className="text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'স্কুল / কলেজ' : 'School / College'}
+                  </label>
+                  <input
+                    id="g-student-school"
+                    type="text"
+                    value={studentSchool}
+                    onChange={(e) => setStudentSchool(e.target.value)}
+                    placeholder={bn ? 'যেমন: চট্টগ্রাম কলেজ' : 'e.g. Chattogram College'}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-student-gender" className="text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'শিক্ষার্থী' : 'Student Gender'}
+                  </label>
+                  <select
+                    id="g-student-gender"
+                    value={studentGender}
+                    onChange={(e) => setStudentGender(e.target.value as StudentGender)}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                  >
+                    <option value="male">{bn ? 'ছাত্র (Boy)' : 'Boy'}</option>
+                    <option value="female">{bn ? 'ছাত্রী (Girl)' : 'Girl'}</option>
+                    <option value="other">{bn ? 'অন্যান্য' : 'Other'}</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-student-count" className="text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'শিক্ষার্থীর সংখ্যা' : 'No. of Students'}
+                  </label>
+                  <input
+                    id="g-student-count"
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={numberOfStudents}
+                    onChange={(e) => setNumberOfStudents(Number(e.target.value))}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-class" className="text-sm font-medium text-[var(--text-primary)]">
+                    {t.guardianDash.studentClass} *
+                  </label>
+                  <select
+                    id="g-class"
+                    value={studentClass}
+                    onChange={(e) => setStudentClass(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                  >
+                    {STUDENT_CLASSES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-curriculum" className="text-sm font-medium text-[var(--text-primary)]">
+                    {t.guardianDash.curriculum} *
+                  </label>
+                  <select
+                    id="g-curriculum"
+                    value={curriculum}
+                    onChange={(e) => setCurriculum(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                  >
+                    {CURRICULUMS.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-area" className="text-sm font-medium text-[var(--text-primary)]">
+                    {t.guardianDash.area} *
+                  </label>
+                  <select
+                    id="g-area"
+                    value={area}
+                    onChange={(e) => setArea(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                  >
+                    {CHATTOGRAM_AREAS.map((a) => (
+                      <option key={a} value={a}>{a}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-hint" className="text-sm font-medium text-[var(--text-primary)]">
+                    {t.guardianDash.addressHint}
+                  </label>
+                  <input
+                    id="g-hint"
+                    type="text"
+                    value={addressHint}
+                    onChange={(e) => setAddressHint(e.target.value)}
+                    placeholder={bn ? 'যেমন: রোড ৩, মসজিদের পাশে' : 'Road 3, near mosque'}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-days" className="text-sm font-medium text-[var(--text-primary)]">
+                    {t.guardianDash.daysPerWeek} *
+                  </label>
+                  <input
+                    id="g-days"
+                    type="number"
+                    min={1}
+                    max={7}
+                    value={daysPerWeek}
+                    onChange={(e) => setDaysPerWeek(Number(e.target.value))}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
+                  />
+                  {errors.daysPerWeek && (
+                    <p className="text-xs text-red-700">{errors.daysPerWeek}</p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-duration" className="text-sm font-medium text-[var(--text-primary)]">
+                    {t.guardianDash.duration}
+                  </label>
+                  <input
+                    id="g-duration"
+                    type="text"
+                    value={duration}
+                    onChange={(e) => setDuration(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-time" className="text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'পছন্দের সময়' : 'Preferred Time'}
+                  </label>
+                  <input
+                    id="g-time"
+                    type="text"
+                    value={preferredTime}
+                    onChange={(e) => setPreferredTime(e.target.value)}
+                    placeholder={bn ? 'যেমন: সন্ধ্যা ৬:৩০–৮:০০' : 'e.g. Evening 6:30–8 PM'}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-start" className="text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'শুরুর তারিখ' : 'Start Date'}
+                  </label>
+                  <input
+                    id="g-start"
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-salary" className="text-sm font-medium text-[var(--text-primary)]">
+                    {t.guardianDash.salary} *
+                  </label>
+                  <input
+                    id="g-salary"
+                    type="number"
+                    min={500}
+                    max={200000}
+                    value={salary}
+                    onChange={(e) => setSalary(Number(e.target.value))}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
+                  />
+                  <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-0.5">
+                    <input
+                      type="checkbox"
+                      checked={salaryNegotiable}
+                      onChange={(e) => setSalaryNegotiable(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>{bn ? 'সম্মানী আলোচনাসাপেক্ষ' : 'Salary negotiable'}</span>
+                  </label>
+                  {errors.salary && <p className="text-xs text-red-700">{errors.salary}</p>}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="g-gender" className="text-sm font-medium text-[var(--text-primary)]">
+                    {t.guardianDash.genderPref}
+                  </label>
+                  <select
+                    id="g-gender"
+                    value={genderPreference}
+                    onChange={(e) => setGenderPreference(e.target.value as GenderPreference)}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                  >
+                    <option value="any">{t.tuitionBoard.allGenders}</option>
+                    <option value="male">{t.tuitionBoard.maleOnly}</option>
+                    <option value="female">{t.tuitionBoard.femaleOnly}</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2 space-y-1.5">
+                  <label htmlFor="g-fulladdr" className="text-sm font-medium text-[var(--text-primary)]">
+                    {bn ? 'পূর্ণ ঠিকানা (গোপন থাকবে)' : 'Full Address (Private)'}
+                  </label>
+                  <input
+                    id="g-fulladdr"
+                    type="text"
+                    value={fullAddress}
+                    onChange={(e) => setFullAddress(e.target.value)}
+                    placeholder={bn ? 'বাসা নং, ফ্ল্যাট নং, রোড' : 'House, Flat, Road'}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <span className="text-sm font-medium text-[var(--text-primary)] block">
+                  {t.guardianDash.subjects} *
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {SUBJECT_OPTIONS.map((subj) => {
+                    const active = subjects.includes(subj);
+                    return (
+                      <button
+                        key={subj}
+                        type="button"
+                        onClick={() => toggleSubject(subj)}
+                        className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                          active
+                            ? 'btn-glass-primary'
+                            : 'btn-glass-3d text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {subj}
+                      </button>
+                    );
+                  })}
+                </div>
+                {errors.subjects && <p className="text-xs text-red-700">{errors.subjects}</p>}
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="g-notes" className="text-sm font-medium text-[var(--text-primary)]">
+                  {t.guardianDash.notes}
+                </label>
+                <textarea
+                  id="g-notes"
+                  rows={3}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                />
+              </div>
+
+              {errors.submit && <p className="text-xs text-red-700">{errors.submit}</p>}
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="btn-glass-primary min-h-[46px] px-7 py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                >
+                  {submitting
+                    ? t.guardianDash.posting
+                    : editingPost
+                    ? bn
+                      ? 'আপডেট করুন'
+                      : 'Save Changes'
+                    : t.guardianDash.submitPost}
+                </button>
+                {editingPost && (
+                  <button
+                    type="button"
+                    onClick={resetForm}
+                    className="btn-glass-3d min-h-[46px] px-5 py-3 rounded-2xl text-sm font-semibold cursor-pointer"
+                  >
+                    {bn ? 'বাতিল' : 'Cancel'}
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+
+          {/* TAB 2: Status & Tutor Applications */}
+          {tab === 'status' && guardianSession && (
+            <div className="space-y-8">
+              <section className="space-y-3">
+                <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
+                  {bn
+                    ? `আমার পোস্টকৃত টিউশনসমূহ (${myTuitions.length})`
+                    : `My Posted Tuitions (${myTuitions.length})`}
+                </h2>
+                {myTuitions.length === 0 ? (
+                  <div className="glass-panel rounded-2xl p-8 text-center text-sm text-[var(--text-secondary)]">
+                    {bn
+                      ? 'এই মোবাইল নম্বরে কোনো টিউশন পোস্ট পাওয়া যায়নি।'
+                      : 'No tuition posts found for this mobile number.'}
+                  </div>
+                ) : (
+                  myTuitions.map((job) => {
+                    const postAppsCount = applications.filter((a) => a.tuitionId === job.id).length;
+                    const jobMapsUrl = buildGoogleMapsUrl(job.locationLat, job.locationLng);
+
+                    return (
+                      <article
+                        key={job.id}
+                        className="glass-panel list-card-perf rounded-2xl p-4 sm:p-5 space-y-3.5 min-w-0"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                          <div className="space-y-1 min-w-0">
+                            <p className="text-xs font-semibold text-[var(--accent)]">
+                              {job.status === 'matched'
+                                ? bn
+                                  ? 'Matched'
+                                  : 'Matched'
+                                : job.status === 'closed'
+                                ? bn
+                                  ? 'Closed'
+                                  : 'Closed'
+                                : bn
+                                ? 'Open'
+                                : 'Open'}
+                              {' · '}
+                              {postAppsCount} {bn ? 'টি আবেদন' : postAppsCount === 1 ? 'applicant' : 'applicants'}
+                            </p>
+                            <h3 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+                              {job.studentClass} · {job.curriculum}
+                            </h3>
+                            <p className="text-xs text-[var(--text-secondary)]">
+                              {job.area}
+                              {job.addressHint ? `, ${job.addressHint}` : ''} · {job.subjects.join(' · ')} ·{' '}
+                              {formatCurrencyBDT(job.salary, lang)}
+                              {job.salaryNegotiable ? (bn ? ' (আলোচনাসাপেক্ষ)' : ' (Neg.)') : ''}
+                            </p>
+                            <p className="text-xs text-[var(--text-muted)]">
+                              {job.daysPerWeek} {t.tuitionBoard.daysWeek} · {job.duration}
+                              {job.preferredTime ? ` · ${job.preferredTime}` : ''}
+                              {job.startDate ? ` · ${bn ? 'শুরু' : 'Start'}: ${job.startDate}` : ''}
+                            </p>
+                            {(job.studentName || job.studentSchool || job.fullAddress) && (
+                              <p className="text-xs text-[var(--text-muted)]">
+                                {[job.studentName, job.studentSchool, job.fullAddress]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </p>
+                            )}
+                            {jobMapsUrl && (
+                              <a
+                                href={jobMapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:underline pt-0.5"
+                              >
+                                <MapPin className="w-3 h-3" aria-hidden="true" />
+                                <span className="font-mono-nums">
+                                  {formatCoordinates(job.locationLat, job.locationLng)}
+                                </span>
+                                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                              </a>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => startEditPost(job)}
+                              className="btn-glass-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>{bn ? 'এডিট' : 'Edit'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onUpdateTuitionStatus(
+                                  job.id,
+                                  job.guardianPhoneKey,
+                                  job.status === 'closed' ? 'open' : 'closed'
+                                )
+                              }
+                              className="btn-glass-3d min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                            >
+                              {job.status === 'closed'
+                                ? bn
+                                  ? 'পুনরায় চালু'
+                                  : 'Re-open'
+                                : bn
+                                ? 'বন্ধ করুন'
+                                : 'Close'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteTuition(job.id, job.guardianPhoneKey)}
+                              className="btn-glass-danger min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>{t.admin.delete}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <ShareLinkBar
+                          url={buildTuitionShareUrl(job.id)}
+                          lang={lang}
+                          compact
+                        />
+                      </article>
+                    );
+                  })
+                )}
+              </section>
+
+              {/* Applications Received */}
+              <section className="space-y-3">
+                <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
+                  {bn
+                    ? `প্রাপ্ত টিউটর আবেদনসমূহ (${applications.length})`
+                    : `Tutor Applications Received (${applications.length})`}
+                </h2>
+                {applications.length === 0 ? (
+                  <div className="glass-panel rounded-2xl p-8 text-center text-sm text-[var(--text-secondary)]">
+                    {t.guardianDash.noRequests}
+                  </div>
+                ) : (
+                  applications.map((app) => {
+                    const isAccepted = app.status === 'accepted';
+                    const contactExpired = isContactWindowExpired(app, nowMs);
+                    const remainingMs =
+                      isAccepted &&
+                      !app.contactConfirmed &&
+                      typeof app.contactWindowUntilMs === 'number' &&
+                      app.contactWindowUntilMs > nowMs
+                        ? app.contactWindowUntilMs - nowMs
+                        : 0;
+                    const telHref = toTelHref(app.tutorPhoneShared);
+
+                    return (
+                      <article
+                        key={app.id}
+                        className="glass-panel list-card-perf rounded-2xl p-4 sm:p-6 space-y-4 min-w-0"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                          <div className="flex items-start gap-4">
+                            <img
+                              src={app.tutorPhotoUrl}
+                              alt={app.tutorName}
+                              referrerPolicy="no-referrer"
+                              className="w-16 h-16 rounded-2xl object-cover object-top shrink-0 border border-[var(--border-glass)]"
+                            />
+                            <div className="space-y-1">
+                              <p className="text-xs text-[var(--accent)] font-medium">
+                                {app.tuitionTitle}
+                              </p>
+                              <h3 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+                                {app.tutorName}
+                              </h3>
+                              <p className="text-xs text-[var(--text-secondary)]">
+                                CMC · {app.tutorYear} ({app.tutorBatch}) · {app.tutorCourse}
+                              </p>
+                              <p className="text-xs text-[var(--text-muted)]">
+                                {app.tutorSubjects.join(' · ')}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col sm:items-end gap-2">
+                            <span className="text-xs font-semibold text-[var(--text-secondary)] whitespace-nowrap">
+                              {isAccepted
+                                ? t.guardianDash.acceptedLabel
+                                : app.status === 'declined'
+                                ? t.guardianDash.declinedLabel
+                                : t.guardianDash.pendingLabel}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setProfileApp(app)}
+                              className="btn-glass-3d inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>{bn ? 'পূর্ণ প্রোফাইল' : 'Full Profile'}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {app.message && (
+                          <p className="text-xs text-[var(--text-secondary)] glass-subtle rounded-xl p-3">
+                            “{app.message}”
+                          </p>
+                        )}
+
+                        {isAccepted && !app.contactConfirmed && (
+                          <div
+                            className={`rounded-xl px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                              contactExpired
+                                ? 'bg-red-500/10 text-red-800'
+                                : 'bg-amber-500/10 text-amber-900'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5 font-medium">
+                              <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              {contactExpired
+                                ? bn
+                                  ? '২৪ ঘন্টা শেষ — টিউশনটি পুনরায় উন্মুক্ত'
+                                  : '24h expired — job re-opened'
+                                : bn
+                                ? `যোগাযোগ করুন: ${formatRemainingTime(remainingMs)}`
+                                : `Contact within: ${formatRemainingTime(remainingMs)}`}
+                            </span>
+                            {!contactExpired && (
+                              <button
+                                type="button"
+                                disabled={actionBusyId === app.id}
+                                onClick={async () => {
+                                  setActionBusyId(app.id);
+                                  try {
+                                    await onConfirmContact(app);
+                                  } finally {
+                                    setActionBusyId(null);
+                                  }
+                                }}
+                                className="btn-glass-primary px-3.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+                              >
+                                {bn ? 'যোগাযোগ করেছি' : 'Mark Contacted'}
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {isAccepted && app.contactConfirmed && (
+                          <p className="text-xs font-semibold text-[var(--accent)]">
+                            {bn ? '✓ যোগাযোগ নিশ্চিত হয়েছে' : '✓ Contact confirmed'}
+                          </p>
+                        )}
+
+                        <div className="pt-3 border-t border-[var(--border-glass)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          {isAccepted && app.tutorPhoneShared ? (
+                            <div className="flex flex-wrap items-center gap-3">
+                              <p className="text-sm font-mono-nums font-semibold text-[var(--accent)]">
+                                {t.guardianDash.tutorSharedPhone}: {app.tutorPhoneShared}
+                              </p>
+                              {telHref && (
+                                <a
+                                  href={telHref}
+                                  onClick={() => {
+                                    if (!app.contactConfirmed) {
+                                      void onConfirmContact(app);
+                                    }
+                                  }}
+                                  className="btn-glass-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold"
+                                >
+                                  <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>{bn ? 'কল করুন' : 'Call'}</span>
+                                </a>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>{t.guardianDash.phoneHiddenNote}</span>
+                            </p>
+                          )}
+
+                          {app.status === 'pending' && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={actionBusyId === app.id}
+                                onClick={() => handleDecision(app, 'accepted')}
+                                className="btn-glass-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>{t.guardianDash.acceptBtn}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={actionBusyId === app.id}
+                                onClick={() => handleDecision(app, 'declined')}
+                                className="btn-glass-danger inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>{t.guardianDash.declineBtn}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* TAB 3: Real-time Notifications */}
+          {tab === 'notifications' && guardianSession && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
+                  {bn ? 'নোটিফিকেশন ইনবক্স' : 'Notifications'}
+                </h2>
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={onMarkNotificationsRead}
+                    className="btn-glass-3d px-3.5 py-2 rounded-xl text-xs font-semibold text-[var(--accent)] cursor-pointer"
+                  >
+                    {bn ? 'সব পড়া হয়েছে' : 'Mark all read'}
+                  </button>
+                )}
+              </div>
+
+              {notifications.length === 0 ? (
+                <div className="glass-panel rounded-2xl p-8 text-center text-sm text-[var(--text-secondary)]">
+                  {bn ? 'কোনো নোটিফিকেশন নেই।' : 'No notifications yet.'}
+                </div>
+              ) : (
+                notifications.map((n) => {
+                  const relatedApp = applications.find((a) => a.id === n.applicationId);
+                  return (
+                    <article
+                      key={n.id}
+                      className={`glass-panel rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        !n.read ? 'ring-2 ring-[var(--accent)]/60' : ''
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <p className="text-xs font-semibold text-[var(--accent)]">
+                          {!n.read
+                            ? bn
+                              ? 'নতুন আবেদন'
+                              : 'New Application'
+                            : bn
+                            ? 'পড়া হয়েছে'
+                            : 'Read'}
+                        </p>
+                        <p className="text-sm font-semibold text-[var(--text-primary)]">
+                          {bn
+                            ? `${n.tutorName} (${n.tutorYear}, ${n.tutorCourse}) আপনার টিউশনে আবেদন করেছেন`
+                            : `${n.tutorName} (${n.tutorYear}, ${n.tutorCourse}) applied to your tuition`}
+                        </p>
+                        <p className="text-xs text-[var(--text-secondary)]">{n.tuitionTitle}</p>
+                      </div>
+                      {relatedApp && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileApp(relatedApp)}
+                          className="btn-glass-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer self-start sm:self-center"
+                        >
+                          <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{bn ? 'প্রোফাইল দেখে সিদ্ধান্ত নিন' : 'Review Profile'}</span>
+                        </button>
+                      )}
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {/* Focused Applicant Tutor Profile Modal */}
+          {profileApp && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/55 sm:backdrop-blur-sm overscroll-contain"
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setProfileApp(null);
+              }}
+            >
+              <div className="glass-panel-strong w-full max-w-lg rounded-3xl p-5 sm:p-7 space-y-5 relative max-h-[92dvh] overflow-y-auto overscroll-contain">
+                <button
+                  type="button"
+                  onClick={() => setProfileApp(null)}
+                  aria-label="Close applicant profile"
+                  className="btn-glass-3d absolute top-4 right-4 w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+
+                <div className="flex items-start gap-4 pr-8">
+                  <img
+                    src={profileApp.tutorPhotoUrl}
+                    alt={profileApp.tutorName}
+                    referrerPolicy="no-referrer"
+                    className="w-20 h-20 rounded-2xl object-cover object-top shrink-0 border border-[var(--border-glass)]"
+                  />
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold text-[var(--accent)]">
+                      {profileApp.tutorVerified
+                        ? bn
+                          ? 'ভেরিফায়েড সিএমসি টিউটর'
+                          : 'Verified CMC Tutor'
+                        : bn
+                        ? 'যাচাইয়ের অপেক্ষায়'
+                        : 'Pending Verification'}
+                    </p>
+                    <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
+                      {profileApp.tutorName}
+                    </h2>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Chittagong Medical College · {profileApp.tutorYear} ({profileApp.tutorBatch}) ·{' '}
+                      {profileApp.tutorCourse}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="glass-subtle rounded-2xl p-4 space-y-2 text-xs">
                   <p>
                     <span className="font-semibold text-[var(--text-primary)]">
-                      {bn ? 'সম্মানী: ' : 'Salary: '}
+                      {bn ? 'বিষয়সমূহ: ' : 'Subjects: '}
                     </span>
-                    <span className="text-[var(--text-secondary)] font-mono-nums">
-                      {formatCurrencyBDT(profileApp.tutorExpectedSalary, lang)}
+                    <span className="text-[var(--text-secondary)]">
+                      {profileApp.tutorSubjects.join(', ')}
                     </span>
                   </p>
-                )}
-              <p>
-                <span className="font-semibold text-[var(--text-primary)]">
-                  {bn ? 'অভিজ্ঞতা: ' : 'Experience: '}
-                </span>
-                <span className="text-[var(--text-secondary)]">
-                  {profileApp.tutorExperience || (bn ? 'উল্লেখ নেই' : 'Not provided')}
-                </span>
-              </p>
-              {profileApp.tutorBio && (
-                <p>
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    {bn ? 'পরিচিতি: ' : 'Bio: '}
-                  </span>
-                  <span className="text-[var(--text-secondary)]">{profileApp.tutorBio}</span>
-                </p>
-              )}
-              {profileApp.message && (
-                <p className="pt-2 border-t border-[var(--border-glass)] text-[var(--text-secondary)]">
-                  “{profileApp.message}”
-                </p>
-              )}
-            </div>
-
-            {profileApp.status === 'accepted' && profileApp.tutorPhoneShared && (
-              <div className="glass-panel rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-semibold text-[var(--accent)]">
-                    {t.guardianDash.tutorSharedPhone}
+                  <p>
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {bn ? 'লিঙ্গ: ' : 'Gender: '}
+                    </span>
+                    <span className="text-[var(--text-secondary)]">
+                      {profileApp.tutorGender === 'female'
+                        ? bn
+                          ? 'মহিলা'
+                          : 'Female'
+                        : bn
+                        ? 'পুরুষ'
+                        : 'Male'}
+                    </span>
                   </p>
-                  <p className="font-mono-nums text-base font-bold text-[var(--text-primary)]">
-                    {profileApp.tutorPhoneShared}
+                  {profileApp.tutorPreferredAreas && profileApp.tutorPreferredAreas.length > 0 && (
+                    <p>
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        {bn ? 'এলাকা: ' : 'Areas: '}
+                      </span>
+                      <span className="text-[var(--text-secondary)]">
+                        {profileApp.tutorPreferredAreas.join(', ')}
+                      </span>
+                    </p>
+                  )}
+                  {typeof profileApp.tutorExpectedSalary === 'number' &&
+                    profileApp.tutorExpectedSalary > 0 && (
+                      <p>
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          {bn ? 'সম্মানী: ' : 'Salary: '}
+                        </span>
+                        <span className="text-[var(--text-secondary)] font-mono-nums">
+                          {formatCurrencyBDT(profileApp.tutorExpectedSalary, lang)}
+                        </span>
+                      </p>
+                    )}
+                  <p>
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {bn ? 'অভিজ্ঞতা: ' : 'Experience: '}
+                    </span>
+                    <span className="text-[var(--text-secondary)]">
+                      {profileApp.tutorExperience || (bn ? 'উল্লেখ নেই' : 'Not provided')}
+                    </span>
                   </p>
+                  {profileApp.tutorBio && (
+                    <p>
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        {bn ? 'পরিচিতি: ' : 'Bio: '}
+                      </span>
+                      <span className="text-[var(--text-secondary)]">{profileApp.tutorBio}</span>
+                    </p>
+                  )}
+                  {profileApp.message && (
+                    <p className="pt-2 border-t border-[var(--border-glass)] text-[var(--text-secondary)]">
+                      “{profileApp.message}”
+                    </p>
+                  )}
                 </div>
-                {toTelHref(profileApp.tutorPhoneShared) && (
-                  <a
-                    href={toTelHref(profileApp.tutorPhoneShared)}
-                    onClick={() => {
-                      if (!profileApp.contactConfirmed) {
-                        void onConfirmContact(profileApp);
-                      }
-                    }}
-                    className="btn-glass-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
-                  >
-                    <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{bn ? 'কল করুন' : 'Call'}</span>
-                  </a>
+
+                {profileApp.status === 'accepted' && profileApp.tutorPhoneShared && (
+                  <div className="glass-panel rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[11px] font-semibold text-[var(--accent)]">
+                        {t.guardianDash.tutorSharedPhone}
+                      </p>
+                      <p className="font-mono-nums text-base font-bold text-[var(--text-primary)]">
+                        {profileApp.tutorPhoneShared}
+                      </p>
+                    </div>
+                    {toTelHref(profileApp.tutorPhoneShared) && (
+                      <a
+                        href={toTelHref(profileApp.tutorPhoneShared)}
+                        onClick={() => {
+                          if (!profileApp.contactConfirmed) {
+                            void onConfirmContact(profileApp);
+                          }
+                        }}
+                        className="btn-glass-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
+                      >
+                        <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{bn ? 'কল করুন' : 'Call'}</span>
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {profileApp.status === 'pending' && (
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={actionBusyId === profileApp.id}
+                      onClick={() => handleDecision(profileApp, 'accepted')}
+                      className="btn-glass-primary flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" aria-hidden="true" />
+                      <span>{t.guardianDash.acceptBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionBusyId === profileApp.id}
+                      onClick={() => handleDecision(profileApp, 'declined')}
+                      className="btn-glass-danger flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                      <span>{t.guardianDash.declineBtn}</span>
+                    </button>
+                  </div>
                 )}
               </div>
-            )}
-
-            {profileApp.status === 'pending' && (
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  disabled={actionBusyId === profileApp.id}
-                  onClick={() => handleDecision(profileApp, 'accepted')}
-                  className="btn-glass-primary flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
-                >
-                  <Check className="w-4 h-4" aria-hidden="true" />
-                  <span>{t.guardianDash.acceptBtn}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={actionBusyId === profileApp.id}
-                  onClick={() => handleDecision(profileApp, 'declined')}
-                  className="btn-glass-danger flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden="true" />
-                  <span>{t.guardianDash.declineBtn}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-      </>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

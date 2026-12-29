@@ -1,4 +1,10 @@
-export const HERO_CAMPUS_IMAGE = '/src/assets/images/cmc_hero_campus_1798457828866.jpg';
+import heroCampusImg from '../assets/images/cmc_hero_campus_1798457828866.jpg';
+import tutorMale1Img from '../assets/images/tutor_portrait_male_1_1798457830045.jpg';
+import tutorFemale1Img from '../assets/images/tutor_portrait_female_1_1798457831321.jpg';
+import tutorMale2Img from '../assets/images/tutor_portrait_male_2_1798457829501.jpg';
+import tutorFemale2Img from '../assets/images/tutor_portrait_female_2_1798457832089.jpg';
+
+export const HERO_CAMPUS_IMAGE = heroCampusImg;
 
 export const GENERATED_AVATARS = [
   {
@@ -6,28 +12,28 @@ export const GENERATED_AVATARS = [
     gender: 'male' as const,
     labelBn: 'পোর্ট্রেট ১ (ছাত্র)',
     labelEn: 'Portrait 1 (Male)',
-    url: '/src/assets/images/tutor_portrait_male_1_1798457830045.jpg',
+    url: tutorMale1Img,
   },
   {
     id: 'female-1',
     gender: 'female' as const,
     labelBn: 'পোর্ট্রেট ২ (ছাত্রী)',
     labelEn: 'Portrait 2 (Female)',
-    url: '/src/assets/images/tutor_portrait_female_1_1798457831321.jpg',
+    url: tutorFemale1Img,
   },
   {
     id: 'male-2',
     gender: 'male' as const,
     labelBn: 'পোর্ট্রেট ৩ (ছাত্র)',
     labelEn: 'Portrait 3 (Male)',
-    url: '/src/assets/images/tutor_portrait_male_2_1798457829501.jpg',
+    url: tutorMale2Img,
   },
   {
     id: 'female-2',
     gender: 'female' as const,
     labelBn: 'পোর্ট্রেট ৪ (ছাত্রী)',
     labelEn: 'Portrait 4 (Female)',
-    url: '/src/assets/images/tutor_portrait_female_2_1798457832089.jpg',
+    url: tutorFemale2Img,
   },
 ];
 
