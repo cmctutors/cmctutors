@@ -11,31 +11,32 @@ interface AdminContentEditorProps {
   onPushAll: (catalog: SiteCatalog, content: SiteContent) => Promise<void>;
 }
 
-const SECTION_LABELS: Record<string, { bn: string; en: string }> = {
-  nav: { bn: 'নেভিগেশন', en: 'Navigation' },
-  tuitionBoard: { bn: 'টিউশন বোর্ড', en: 'Tuition Board' },
-  guardianDash: { bn: 'গার্ডিয়ান পোর্টাল', en: 'Guardian Portal' },
-  tutorDash: { bn: 'টিউটর প্রোফাইল', en: 'Tutor Profile' },
-  admin: { bn: 'অ্যাডমিন প্যানেল', en: 'Admin Panel' },
-  hero: { bn: 'হিরো ও বাটন', en: 'Hero & Buttons' },
-  footer: { bn: 'ফুটার', en: 'Footer' },
-  auth: { bn: 'লগইন / অথ', en: 'Auth' },
-  tutorDirectory: { bn: 'টিউটর লেবেল', en: 'Tutor Labels' },
-  gateway: { bn: 'গেটওয়ে', en: 'Gateway' },
-  sections: { bn: 'সেকশন', en: 'Sections' },
-  modes: { bn: 'ভাষা বাটন', en: 'Language Toggle' },
+const SECTION_LABELS: Record<string, string> = {
+  nav: 'Nav',
+  tuitionBoard: 'Board',
+  guardianDash: 'Guardian',
+  tutorDash: 'Tutor',
+  admin: 'Admin',
+  hero: 'Buttons',
+  footer: 'Footer',
+  auth: 'Auth',
+  tutorDirectory: 'Labels',
+  gateway: 'Gateway',
+  sections: 'Sections',
+  modes: 'Modes',
 };
 
 export const AdminContentEditor: React.FC<AdminContentEditorProps> = ({
-  lang,
   catalog,
   content,
   onSaveContent,
   onPushAll,
 }) => {
-  const bn = lang === 'bn';
   const { hasRemoteCatalog, hasRemoteContent } = useSiteContentMeta();
-  const sections = useMemo(() => Object.keys(DEFAULT_SITE_CONTENT.en), []);
+  const sections = useMemo(
+    () => Object.keys(DEFAULT_SITE_CONTENT.en).filter((s) => s !== 'modes'),
+    []
+  );
   const [selectedSection, setSelectedSection] = useState<string>('nav');
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState<SiteContent>(() => content ?? DEFAULT_SITE_CONTENT);
@@ -53,11 +54,8 @@ export const AdminContentEditor: React.FC<AdminContentEditorProps> = ({
       for (const sec of sections) {
         const keys = Object.keys(DEFAULT_SITE_CONTENT.en[sec] ?? {});
         for (const k of keys) {
-          const bnVal = draft.bn[sec]?.[k] ?? '';
           const enVal = draft.en[sec]?.[k] ?? '';
-          if (
-            `${sec}.${k} ${bnVal} ${enVal}`.toLowerCase().includes(q)
-          ) {
+          if (`${sec}.${k} ${enVal}`.toLowerCase().includes(q)) {
             matches.push({ section: sec, key: k });
           }
         }
@@ -70,18 +68,13 @@ export const AdminContentEditor: React.FC<AdminContentEditorProps> = ({
     }));
   }, [search, sections, selectedSection, draft]);
 
-  const handleFieldChange = (
-    targetLang: 'bn' | 'en',
-    section: string,
-    key: string,
-    value: string
-  ) => {
+  const handleFieldChange = (section: string, key: string, value: string) => {
     setDraft((prev) => ({
       ...prev,
-      [targetLang]: {
-        ...prev[targetLang],
+      en: {
+        ...prev.en,
         [section]: {
-          ...(prev[targetLang][section] ?? {}),
+          ...(prev.en[section] ?? {}),
           [key]: value,
         },
       },
@@ -94,13 +87,9 @@ export const AdminContentEditor: React.FC<AdminContentEditorProps> = ({
     setMsg(null);
     try {
       await onSaveContent(draft);
-      setMsg(
-        bn
-          ? 'সব টেক্সট সফলভাবে Firebase-এ সংরক্ষিত হয়েছে।'
-          : 'All site copy saved live to Firebase.'
-      );
+      setMsg('Saved');
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed to save copy.');
+      setMsg(err instanceof Error ? err.message : 'Save failed');
     } finally {
       setBusy(null);
     }
@@ -111,80 +100,57 @@ export const AdminContentEditor: React.FC<AdminContentEditorProps> = ({
     setMsg(null);
     try {
       await onPushAll(catalog, draft);
-      setMsg(
-        bn
-          ? 'সকল অপশন (সেশন, এরিয়া, বিষয়, শ্রেণি, মাধ্যম) ও সব বাংলা/ইংরেজি টেক্সট Firebase-এ পুশ করা হয়েছে!'
-          : 'All options and bilingual site text pushed to Firebase!'
-      );
+      setMsg('Pushed to Firebase');
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed to push config to Firebase.');
+      setMsg(err instanceof Error ? err.message : 'Push failed');
     } finally {
       setBusy(null);
     }
   };
 
   return (
-    <section className="glass-panel rounded-3xl p-5 sm:p-7 space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <FileText className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
-            <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-              {bn ? 'সাইটের সকল টেক্সট (Firebase)' : 'All Site Text (Firebase)'}
-            </h2>
-          </div>
-          <p className="text-xs text-[var(--text-muted)]">
-            Catalog: {hasRemoteCatalog ? 'Live in Firebase' : 'Not pushed yet'} · Copy:{' '}
-            {hasRemoteContent ? 'Live in Firebase' : 'Not pushed yet'}
-          </p>
+    <section className="glass-panel rounded-3xl p-4 sm:p-6 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2">
+          <FileText className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+          <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+            Text (EN)
+          </h2>
+          <span className="text-[11px] font-mono-nums text-[var(--text-muted)]">
+            {hasRemoteCatalog ? 'Catalog ✓' : 'Catalog —'} · {hasRemoteContent ? 'Copy ✓' : 'Copy —'}
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             disabled={busy !== null}
             onClick={() => void handlePushAll()}
-            className="btn-glass-3d min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium cursor-pointer disabled:opacity-60"
+            className="btn-glass-3d h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-60"
           >
-            <CloudUpload className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-            <span>
-              {busy === 'push'
-                ? bn
-                  ? 'পুশ হচ্ছে...'
-                  : 'Pushing...'
-                : bn
-                ? 'সকল তথ্য Firebase-এ পুশ করুন'
-                : 'Push All to Firebase'}
-            </span>
+            <CloudUpload className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+            <span>{busy === 'push' ? 'Pushing...' : 'Push All'}</span>
           </button>
 
           <button
             type="button"
             disabled={busy !== null}
             onClick={() => void handleSave()}
-            className="btn-glass-primary min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium cursor-pointer disabled:opacity-60"
+            className="btn-glass-primary h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-60"
           >
-            <Save className="w-4 h-4" aria-hidden="true" />
-            <span>
-              {busy === 'save'
-                ? bn
-                  ? 'সেভ হচ্ছে...'
-                  : 'Saving...'
-                : bn
-                ? 'টেক্সট সেভ করুন'
-                : 'Save Text'}
-            </span>
+            <Save className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{busy === 'save' ? 'Saving...' : 'Save'}</span>
           </button>
         </div>
       </div>
 
       {msg && (
-        <div className="glass-subtle rounded-xl px-4 py-2.5 text-sm text-[var(--accent)] font-medium">
+        <div className="glass-subtle rounded-xl px-3.5 py-2 text-xs text-[var(--accent)] font-medium">
           {msg}
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="flex flex-wrap gap-1.5">
           {sections.map((sec) => (
             <button
@@ -194,18 +160,18 @@ export const AdminContentEditor: React.FC<AdminContentEditorProps> = ({
                 setSearch('');
                 setSelectedSection(sec);
               }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${
+              className={`h-8 px-3 rounded-xl text-xs font-medium cursor-pointer ${
                 !search.trim() && selectedSection === sec
                   ? 'btn-glass-primary'
                   : 'btn-glass-3d text-[var(--text-secondary)]'
               }`}
             >
-              {SECTION_LABELS[sec]?.[lang] ?? sec}
+              {SECTION_LABELS[sec] ?? sec}
             </button>
           ))}
         </div>
 
-        <div className="relative w-full sm:w-56 shrink-0">
+        <div className="relative w-full sm:w-52 shrink-0">
           <Search
             className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
             aria-hidden="true"
@@ -214,50 +180,30 @@ export const AdminContentEditor: React.FC<AdminContentEditorProps> = ({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={bn ? 'টেক্সট খুঁজুন...' : 'Find text...'}
-            className="w-full h-9 pl-8 pr-3 rounded-xl text-xs glass-subtle text-[var(--text-primary)]"
+            placeholder="Find..."
+            className="w-full h-8 pl-8 pr-3 rounded-xl text-xs glass-subtle text-[var(--text-primary)]"
           />
         </div>
       </div>
 
-      <div className="space-y-3 max-h-[60dvh] overflow-y-auto pr-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[60dvh] overflow-y-auto pr-1">
         {activeFields.length === 0 ? (
-          <p className="text-sm text-[var(--text-muted)] py-6 text-center">
-            {bn ? 'কোনো টেক্সট মেলেনি।' : 'No matching text fields.'}
+          <p className="sm:col-span-2 text-xs text-[var(--text-muted)] py-6 text-center">
+            No matches
           </p>
         ) : (
           activeFields.map(({ section, key }) => (
-            <div
-              key={`${section}.${key}`}
-              className="glass-subtle rounded-2xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3"
-            >
-              <div className="sm:col-span-2 text-[11px] font-mono-nums text-[var(--text-muted)]">
+            <div key={`${section}.${key}`} className="glass-subtle rounded-xl p-3 space-y-1">
+              <label className="block text-[11px] font-mono-nums text-[var(--text-muted)]">
                 {section}.{key}
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--text-secondary)]">
-                  বাংলা (BN)
-                </label>
-                <input
-                  type="text"
-                  maxLength={400}
-                  value={draft.bn[section]?.[key] ?? ''}
-                  onChange={(e) => handleFieldChange('bn', section, key, e.target.value)}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl text-xs sm:text-sm glass-panel text-[var(--text-primary)]"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--text-secondary)]">
-                  English (EN)
-                </label>
-                <input
-                  type="text"
-                  maxLength={400}
-                  value={draft.en[section]?.[key] ?? ''}
-                  onChange={(e) => handleFieldChange('en', section, key, e.target.value)}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl text-xs sm:text-sm glass-panel text-[var(--text-primary)]"
-                />
-              </div>
+              </label>
+              <input
+                type="text"
+                maxLength={400}
+                value={draft.en[section]?.[key] ?? ''}
+                onChange={(e) => handleFieldChange(section, key, e.target.value)}
+                className="w-full h-9 px-3 rounded-lg text-xs sm:text-sm glass-panel text-[var(--text-primary)]"
+              />
             </div>
           ))
         )}

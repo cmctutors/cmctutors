@@ -7,7 +7,6 @@ interface NavbarProps {
   view: AppView;
   onNavigate: (view: AppView) => void;
   lang: Language;
-  onSetLang: (lang: Language) => void;
   tutorSession: TutorSession | null;
   guardianSession: GuardianSession | null;
   searchQuery: string;
@@ -20,7 +19,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   view,
   onNavigate,
   lang,
-  onSetLang,
   tutorSession,
   guardianSession,
   searchQuery,
@@ -31,7 +29,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const t = useSiteCopy(lang);
-  const bn = lang === 'bn';
   const isLoggedIn = Boolean(tutorSession || guardianSession);
   const profileView: AppView = guardianSession ? 'guardian' : 'tutor';
   const isProfileActive = view === profileView;
@@ -82,7 +79,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={handleToggleSearch}
-            aria-label={searchOpen ? (bn ? 'সার্চ বন্ধ করুন' : 'Close search') : (bn ? 'খুঁজুন' : 'Search')}
+            aria-label={searchOpen ? 'Close search' : 'Search'}
             aria-expanded={searchOpen}
             className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl inline-flex items-center justify-center cursor-pointer shrink-0 ${
               searchOpen || searchQuery.trim() ? 'btn-glass-primary' : 'btn-glass-3d'
@@ -95,36 +92,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </button>
 
-          {/* BN / EN Toggle */}
-          <div
-            className="inline-flex items-center p-0.5 rounded-xl glass-subtle shrink-0"
-            role="group"
-            aria-label="Language"
-          >
-            <button
-              type="button"
-              onClick={() => onSetLang('bn')}
-              className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                lang === 'bn'
-                  ? 'btn-glass-primary'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              BN
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetLang('en')}
-              className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                lang === 'en'
-                  ? 'btn-glass-primary'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              EN
-            </button>
-          </div>
-
           {isLoggedIn ? (
             <>
               <button
@@ -133,7 +100,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   onNavigate(profileView);
                   setSearchOpen(false);
                 }}
-                aria-label={bn ? 'প্রোফাইল' : 'Profile'}
+                aria-label="Profile"
                 className={`h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                   isProfileActive ? 'btn-glass-primary' : 'btn-glass-3d'
                 }`}
@@ -194,7 +161,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   onClick={() => onSearchChange('')}
-                  aria-label={bn ? 'মুছুন' : 'Clear search'}
+                  aria-label="Clear search"
                   className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden="true" />

@@ -106,10 +106,7 @@ function MainApp() {
     return 'tuitions';
   });
 
-  const [lang, setLang] = useState<Language>(() => {
-    const saved = localStorage.getItem('omega_lang');
-    return saved === 'bn' ? 'bn' : 'en';
-  });
+  const [lang] = useState<Language>('en');
 
   // Firebase Auth is reserved for Admin oversight only
   const [fbUser, setFbUser] = useState<User | null>(null);
@@ -262,9 +259,9 @@ function MainApp() {
   }, [refreshLocation]);
 
   useEffect(() => {
-    document.documentElement.lang = lang;
-    localStorage.setItem('omega_lang', lang);
-  }, [lang]);
+    document.documentElement.lang = 'en';
+    localStorage.setItem('omega_lang', 'en');
+  }, []);
 
   const loadPublicTuitions = async () => {
     const remoteTuitions = await fetchOpenTuitions();
@@ -1089,7 +1086,6 @@ function MainApp() {
         view={view}
         onNavigate={navigate}
         lang={lang}
-        onSetLang={setLang}
         tutorSession={tutorSession}
         guardianSession={guardianSession}
         searchQuery={searchQuery}

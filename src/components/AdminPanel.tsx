@@ -1,9 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
+  BookOpen,
   Check,
+  CloudUpload,
   Crosshair,
+  Database,
+  Download,
   ExternalLink,
   Eye,
+  FileText,
+  Inbox,
   LogOut,
   MapPin,
   Pencil,
@@ -13,6 +19,7 @@ import {
   Settings,
   ShieldAlert,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -474,19 +481,62 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
-          {t.admin.title}
+    <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <h1 className="font-display text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
+          Admin
         </h1>
-        <button
-          type="button"
-          onClick={() => void onAdminSignOut()}
-          className="btn-glass-3d min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{bn ? 'অ্যাডমিন লগআউট' : 'Admin Sign Out'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onPushAllConfig && (
+            <button
+              type="button"
+              disabled={catalogBusy}
+              onClick={() => {
+                setCatalogBusy(true);
+                void onPushAllConfig(draftCatalog, content ?? DEFAULT_SITE_CONTENT)
+                  .then(() => setCatalogMsg('Pushed to Firebase'))
+                  .catch((err) => setCatalogMsg(err instanceof Error ? err.message : 'Push failed'))
+                  .finally(() => setCatalogBusy(false));
+              }}
+              className="btn-glass-primary h-8 inline-flex items-center gap-1 px-3 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-60"
+            >
+              <CloudUpload className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Push All</span>
+            </button>
+          )}
+          {onExportAllData && (
+            <button
+              type="button"
+              onClick={() => {
+                void onExportAllData().then((payload) => {
+                  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+                    type: 'application/json',
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `cmctutors-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                  URL.revokeObjectURL(url);
+                });
+              }}
+              className="btn-glass-3d h-8 inline-flex items-center gap-1 px-3 rounded-xl text-xs font-medium cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Export</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void onAdminSignOut()}
+            className="btn-glass-3d h-8 inline-flex items-center gap-1 px-3 rounded-xl text-xs font-medium cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Sign Out</span>
+          </button>
+        </div>
       </div>
 
       {adminAuthError && (
@@ -508,30 +558,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl glass-subtle">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-2xl glass-subtle">
           {(
             [
-              { id: 'tutors', label: `${t.admin.tabTutors} (${tutors.length})` },
-              { id: 'tuitions', label: `${t.admin.tabTuitions} (${tuitions.length})` },
-              { id: 'post', label: t.admin.tabPostTuition },
-              { id: 'apps', label: `${t.admin.tabApps} (${applications.length})` },
-              { id: 'settings', label: bn ? 'সেটিংস ও সেশন' : 'Options' },
-              { id: 'content', label: bn ? 'টেক্সট' : 'Text' },
-              { id: 'data', label: bn ? `ডেটা (${accounts.length})` : `Data (${accounts.length})` },
+              { id: 'tutors', label: `Tutors (${tutors.length})`, Icon: Users },
+              { id: 'tuitions', label: `Tuitions (${tuitions.length})`, Icon: BookOpen },
+              { id: 'post', label: 'Post', Icon: Plus },
+              { id: 'apps', label: `Apps (${applications.length})`, Icon: Inbox },
+              { id: 'settings', label: 'Options', Icon: Settings },
+              { id: 'content', label: 'Text', Icon: FileText },
+              { id: 'data', label: `Data (${accounts.length})`, Icon: Database },
             ] as const
-          ).map((item) => (
+          ).map(({ id, label, Icon }) => (
             <button
-              key={item.id}
+              key={id}
               type="button"
-              onClick={() => setTab(item.id)}
-              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer ${
-                tab === item.id
+              onClick={() => setTab(id)}
+              className={`h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                tab === id
                   ? 'btn-glass-primary'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              {item.label}
+              <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{label}</span>
             </button>
           ))}
         </div>
@@ -554,8 +605,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       </div>
 
       {postMsg && (
-        <div className="glass-panel rounded-xl px-4 py-3 text-sm text-[var(--accent)] font-medium">
+        <div className="glass-panel rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[var(--accent)] font-medium">
           {postMsg}
+        </div>
+      )}
+
+      {catalogMsg && tab !== 'settings' && (
+        <div className="glass-panel rounded-xl px-4 py-2.5 text-xs sm:text-sm text-[var(--accent)] font-medium">
+          {catalogMsg}
         </div>
       )}
 
@@ -1212,20 +1269,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               </div>
             ))}
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-glass)]">
-            <p className="text-xs text-[var(--text-muted)]">
-              {bn
-                ? 'সাইটের সব বাংলা ও ইংরেজি লেখা এডিট বা এক ক্লিকে Firebase-এ পুশ করতে "টেক্সট" ট্যাব ব্যবহার করুন।'
-                : 'Use the Text tab to edit all bilingual copy or push all options and text to Firebase.'}
-            </p>
-            <button
-              type="button"
-              onClick={() => setTab('content')}
-              className="btn-glass-3d px-3.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
-            >
-              {bn ? 'টেক্সট ট্যাবে যান' : 'Open Text Tab'}
-            </button>
           </div>
         </section>
       )}
