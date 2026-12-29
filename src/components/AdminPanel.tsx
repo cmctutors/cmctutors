@@ -7,7 +7,9 @@ import {
   LogOut,
   MapPin,
   PhoneCall,
+  Plus,
   Search,
+  Settings,
   ShieldAlert,
   Trash2,
   X,
@@ -16,6 +18,7 @@ import {
   GenderPreference,
   GuardianTuitionRecord,
   Language,
+  SiteCatalog,
   StudentGender,
   TuitionApplication,
   TuitionPost,
@@ -29,12 +32,15 @@ import { getCopy } from '../i18n/translations';
 import {
   CHATTOGRAM_AREAS,
   CURRICULUMS,
+  DEFAULT_SITE_CATALOG,
   STUDENT_CLASSES,
   SUBJECT_OPTIONS,
 } from '../data/seed';
 import {
   buildAutoTuitionTitle,
+  buildTuitionShareUrl,
   formatCurrencyBDT,
+  getTuitionCode,
   normalizeBdPhone,
   toTelHref,
   validateTuitionPostInput,
@@ -45,6 +51,7 @@ import {
   formatCoordinates,
 } from '../utils/location';
 import { fetchGuardianTuitionForAdmin, fetchTutorDocument } from '../lib/firestoreService';
+import { ShareLinkBar } from './ShareLinkBar';
 
 interface AdminPanelProps {
   lang: Language;
@@ -69,6 +76,8 @@ interface AdminPanelProps {
   ) => Promise<void>;
   onDeleteTuition: (tuitionId: string, guardianPhoneKey?: string) => Promise<void>;
   onPostTuition: (data: TuitionPostInput) => Promise<void>;
+  catalog?: SiteCatalog;
+  onSaveCatalog?: (catalog: SiteCatalog) => Promise<void>;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -90,14 +99,35 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onUpdateTuitionStatus,
   onDeleteTuition,
   onPostTuition,
+  catalog,
+  onSaveCatalog,
 }) => {
   const t = getCopy(lang);
   const bn = lang === 'bn';
-  const [tab, setTab] = useState<'tutors' | 'tuitions' | 'post' | 'apps'>('tutors');
+  const activeCatalog: SiteCatalog = catalog ?? DEFAULT_SITE_CATALOG;
+  const [tab, setTab] = useState<'tutors' | 'tuitions' | 'post' | 'apps' | 'settings'>('tutors');
   const [search, setSearch] = useState('');
   const [inspectDoc, setInspectDoc] = useState<{ tutor: TutorProfile; doc: TutorDocument } | null>(null);
   const [inspectTuition, setInspectTuition] = useState<GuardianTuitionRecord | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Dynamic Catalog Editor state (Sessions, Areas, Subjects, Classes, Curriculums)
+  const [draftCatalog, setDraftCatalog] = useState<SiteCatalog>(activeCatalog);
+  const [newItemInputs, setNewItemInputs] = useState<Record<keyof Omit<SiteCatalog, 'updatedAt'>, string>>({
+    sessions: '',
+    areas: '',
+    subjects: '',
+    studentClasses: '',
+    curriculums: '',
+  });
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  const [catalogMsg, setCatalogMsg] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (catalog) {
+      setDraftCatalog(catalog);
+    }
+  }, [catalog]);
 
   // Admin post form state
   const [guardianName, setGuardianName] = useState('');
@@ -135,14 +165,58 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   }, [tutors, search]);
 
   const filteredTuitions = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = search.trim().toLowerCase().replace(/^#/, '');
     if (!q) return tuitions;
     return tuitions.filter((x) =>
-      `${x.title} ${x.area} ${x.studentClass} ${x.status} ${x.subjects.join(' ')} ${x.addressHint}`
+      `${getTuitionCode(x)} ${x.title} ${x.area} ${x.studentClass} ${x.status} ${x.subjects.join(' ')} ${x.addressHint}`
         .toLowerCase()
         .includes(q)
     );
   }, [tuitions, search]);
+
+  const handleAddCatalogItem = (field: keyof Omit<SiteCatalog, 'updatedAt'>) => {
+    const raw = (newItemInputs[field] ?? '').trim().slice(0, 60);
+    if (!raw) return;
+    setDraftCatalog((prev) => {
+      const exists = prev[field].some((v) => v.toLowerCase() === raw.toLowerCase());
+      if (exists || prev[field].length >= 60) return prev;
+      return { ...prev, [field]: field === 'sessions' ? [raw, ...prev[field]] : [...prev[field], raw] };
+    });
+    setNewItemInputs((prev) => ({ ...prev, [field]: '' }));
+    setCatalogMsg(null);
+  };
+
+  const handleRemoveCatalogItem = (field: keyof Omit<SiteCatalog, 'updatedAt'>, item: string) => {
+    setDraftCatalog((prev) => {
+      if (prev[field].length <= 1) return prev;
+      return { ...prev, [field]: prev[field].filter((v) => v !== item) };
+    });
+    setCatalogMsg(null);
+  };
+
+  const handleSaveCatalog = async () => {
+    if (!onSaveCatalog) return;
+    setCatalogBusy(true);
+    setCatalogMsg(null);
+    try {
+      await onSaveCatalog(draftCatalog);
+      setCatalogMsg(
+        bn
+          ? 'সব নতুন সেশন ও অপশন সফলভাবে সংরক্ষিত হয়েছে।'
+          : 'All sessions and site options saved live.'
+      );
+    } catch (err) {
+      setCatalogMsg(
+        err instanceof Error
+          ? err.message
+          : bn
+          ? 'সংরক্ষণ করা যায়নি।'
+          : 'Failed to save options.'
+      );
+    } finally {
+      setCatalogBusy(false);
+    }
+  };
 
   const handleInspectDocs = async (tutor: TutorProfile) => {
     try {
@@ -348,13 +422,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               { id: 'tuitions', label: `${t.admin.tabTuitions} (${tuitions.length})` },
               { id: 'post', label: t.admin.tabPostTuition },
               { id: 'apps', label: `${t.admin.tabApps} (${applications.length})` },
+              { id: 'settings', label: bn ? 'সেটিংস ও সেশন' : 'Options' },
             ] as const
           ).map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer ${
+              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer ${
                 tab === item.id
                   ? 'btn-glass-primary'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -470,11 +545,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
             >
               <div className="space-y-0.5 min-w-0">
+                <p className="font-mono-nums text-[11px] font-medium text-[var(--accent)]">
+                  #{getTuitionCode(job)} · {job.status}
+                </p>
                 <h2 className="font-display font-semibold text-[var(--text-primary)] break-words">
                   {job.studentClass} · {job.curriculum} — {job.area}
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  {job.subjects.join(', ')} · {formatCurrencyBDT(job.salary, lang)} · {job.status}
+                  {job.subjects.join(', ')} · {formatCurrencyBDT(job.salary, lang)}
                 </p>
                 {job.preferredTime && (
                   <p className="text-xs text-[var(--text-muted)]">{job.preferredTime}</p>
@@ -641,7 +719,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 onChange={(e) => setStudentClass(e.target.value)}
                 className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               >
-                {STUDENT_CLASSES.map((c) => (
+                {(catalog?.studentClasses ?? STUDENT_CLASSES).map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
               </select>
@@ -657,7 +735,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 onChange={(e) => setCurriculum(e.target.value)}
                 className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               >
-                {CURRICULUMS.map((c) => (
+                {(catalog?.curriculums ?? CURRICULUMS).map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
               </select>
@@ -673,7 +751,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 onChange={(e) => setArea(e.target.value)}
                 className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               >
-                {CHATTOGRAM_AREAS.map((a) => (
+                {(catalog?.areas ?? CHATTOGRAM_AREAS).map((a) => (
                   <option key={a} value={a}>{a}</option>
                 ))}
               </select>
@@ -799,7 +877,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {SUBJECT_OPTIONS.map((subj) => {
+            {(catalog?.subjects ?? SUBJECT_OPTIONS).map((subj) => {
               const active = subjects.includes(subj);
               return (
                 <button
@@ -845,7 +923,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <div className="space-y-3">
           {applications.map((app) => (
             <article key={app.id} className="glass-panel rounded-2xl p-4 sm:p-5 space-y-1">
-              <p className="text-xs text-[var(--accent)] font-medium">{app.tuitionTitle}</p>
+              <p className="text-xs text-[var(--accent)] font-medium">
+                {app.tuitionCode ? <span className="font-mono-nums">#{app.tuitionCode} · </span> : null}
+                {app.tuitionTitle}
+              </p>
               <h2 className="font-display font-semibold text-[var(--text-primary)]">
                 {app.tutorName} ({app.tutorYear} · {app.tutorBatch} · {app.tutorCourse})
               </h2>
@@ -861,6 +942,120 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </article>
           ))}
         </div>
+      )}
+
+      {tab === 'settings' && (
+        <section className="glass-panel rounded-3xl p-5 sm:p-7 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Settings className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
+              <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+                {bn ? 'সেশন ও সব অপশন ব্যবস্থাপনা' : 'Manage Sessions & Site Options'}
+              </h2>
+            </div>
+            <button
+              type="button"
+              disabled={catalogBusy || !onSaveCatalog}
+              onClick={() => void handleSaveCatalog()}
+              className="btn-glass-primary min-h-[42px] px-5 py-2 rounded-xl text-sm font-medium cursor-pointer disabled:opacity-60"
+            >
+              {catalogBusy
+                ? bn
+                  ? 'সংরক্ষণ হচ্ছে...'
+                  : 'Saving...'
+                : bn
+                ? 'পরিবর্তন সংরক্ষণ করুন'
+                : 'Save All Changes'}
+            </button>
+          </div>
+
+          {catalogMsg && (
+            <div className="glass-subtle rounded-xl px-4 py-2.5 text-sm text-[var(--accent)] font-medium">
+              {catalogMsg}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {(
+              [
+                {
+                  key: 'sessions',
+                  label: bn ? 'সিএমসি সেশন (যেমন: 2026-27)' : 'CMC Sessions (e.g. 2026-27)',
+                  placeholder: '2026-27',
+                },
+                {
+                  key: 'areas',
+                  label: bn ? 'এলাকা (চট্টগ্রাম)' : 'Chattogram Areas',
+                  placeholder: 'Bahaddarhat',
+                },
+                {
+                  key: 'subjects',
+                  label: bn ? 'বিষয়সমূহ' : 'Subjects',
+                  placeholder: 'Statistics',
+                },
+                {
+                  key: 'studentClasses',
+                  label: bn ? 'শ্রেণি / ক্লাস' : 'Student Classes',
+                  placeholder: 'Class 5',
+                },
+                {
+                  key: 'curriculums',
+                  label: bn ? 'মাধ্যম / কারিকুলাম' : 'Curriculums',
+                  placeholder: 'IB Diploma',
+                },
+              ] as const
+            ).map((section) => (
+              <div key={section.key} className="glass-subtle rounded-2xl p-4 space-y-3">
+                <p className="text-sm font-medium text-[var(--text-primary)]">{section.label}</p>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={newItemInputs[section.key]}
+                    onChange={(e) =>
+                      setNewItemInputs((prev) => ({ ...prev, [section.key]: e.target.value }))
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCatalogItem(section.key);
+                      }
+                    }}
+                    placeholder={section.placeholder}
+                    maxLength={60}
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl text-base sm:text-sm glass-panel text-[var(--text-primary)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleAddCatalogItem(section.key)}
+                    className="btn-glass-primary h-10 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{bn ? 'যোগ' : 'Add'}</span>
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {draftCatalog[section.key].map((item) => (
+                    <span
+                      key={item}
+                      className="glass-panel rounded-lg pl-2.5 pr-1.5 py-1 inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]"
+                    >
+                      <span>{item}</span>
+                      <button
+                        type="button"
+                        disabled={draftCatalog[section.key].length <= 1}
+                        onClick={() => handleRemoveCatalogItem(section.key, item)}
+                        aria-label={`Remove ${item}`}
+                        className="text-[var(--text-muted)] hover:text-red-700 cursor-pointer disabled:opacity-30"
+                      >
+                        <X className="w-3 h-3" aria-hidden="true" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Admin Full Tuition Data Modal */}
@@ -884,13 +1079,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </button>
 
             <div className="space-y-1 pr-9">
-              <p className="text-xs font-semibold text-[var(--accent)]">
+              <p className="text-xs font-medium text-[var(--accent)]">
+                <span className="font-mono-nums">#{getTuitionCode(inspectTuition)}</span> ·{' '}
                 {inspectTuition.status.toUpperCase()} · {inspectTuition.area}
               </p>
-              <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
+              <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
                 {inspectTuition.studentClass} · {inspectTuition.curriculum}
               </h2>
             </div>
+
+            <ShareLinkBar
+              url={buildTuitionShareUrl(inspectTuition.id, getTuitionCode(inspectTuition))}
+              lang={lang}
+              label={`${bn ? 'শেয়ার লিংক' : 'Short link'} (#${getTuitionCode(inspectTuition)})`}
+            />
 
             <div className="glass-subtle rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <p><strong>Guardian:</strong> {inspectTuition.guardianName || '—'}</p>

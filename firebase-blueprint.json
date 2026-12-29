@@ -100,6 +100,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tuitionCode": { "type": "string", "maxLength": 10, "pattern": "^[A-Z0-9]{4,10}$" },
         "guardianPhoneKey": { "type": "string", "maxLength": 64, "pattern": "^g_[a-f0-9]{32}$" },
         "title": { "type": "string", "maxLength": 140 },
         "studentClass": { "type": "string", "maxLength": 60 },
@@ -152,6 +153,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tuitionCode": { "type": "string", "maxLength": 10, "pattern": "^[A-Z0-9]{4,10}$" },
         "guardianPhoneKey": { "type": "string", "maxLength": 64, "pattern": "^g_[a-f0-9]{32}$" },
         "guardianPhone": { "type": "string", "maxLength": 32 },
         "guardianName": { "type": "string", "maxLength": 100 },
@@ -215,6 +217,7 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "tuitionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tuitionCode": { "type": "string", "maxLength": 10, "pattern": "^[A-Z0-9]{4,10}$" },
         "tuitionTitle": { "type": "string", "maxLength": 140 },
         "guardianPhoneKey": { "type": "string", "maxLength": 64, "pattern": "^g_[a-f0-9]{32}$" },
         "tutorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -325,6 +328,20 @@
         "email": { "type": "string", "maxLength": 180 }
       },
       "required": ["uid", "email"]
+    },
+    "SiteCatalog": {
+      "title": "SiteCatalog",
+      "description": "Admin-managed dropdown options for sessions, areas, subjects, student classes, and curriculums.",
+      "type": "object",
+      "properties": {
+        "sessions": { "type": "array" },
+        "areas": { "type": "array" },
+        "subjects": { "type": "array" },
+        "studentClasses": { "type": "array" },
+        "curriculums": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessions", "areas", "subjects", "studentClasses", "curriculums", "updatedAt"]
     }
   },
   "firestore": {
@@ -371,6 +388,10 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/Admin" },
       "description": "Authorized admin role registry."
+    },
+    "/site_config/{configId}": {
+      "schema": { "$ref": "#/entities/SiteCatalog" },
+      "description": "Publicly readable site catalog options editable exclusively by authorized admins."
     }
   }
 }

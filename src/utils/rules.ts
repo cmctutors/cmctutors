@@ -326,7 +326,57 @@ export function toTelHref(rawPhone: string): string {
 
 export const PUBLIC_SITE_URL = 'https://cmctutors.vercel.app' as const;
 
-export function buildTuitionShareUrl(tuitionId: string): string {
+const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+export function generateTuitionCode(length = 5): string {
+  const safeLen = Math.max(4, Math.min(8, length));
+  const out: string[] = [];
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(safeLen);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < safeLen; i++) {
+      out.push(CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length]);
+    }
+    return out.join('');
+  }
+  for (let i = 0; i < safeLen; i++) {
+    out.push(CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)]);
+  }
+  return out.join('');
+}
+
+export function deriveShortCodeFromId(id: string, length = 5): string {
+  let hash = 2166136261;
+  const src = id.trim();
+  for (let i = 0; i < src.length; i++) {
+    hash ^= src.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  let out = '';
+  let n = hash >>> 0;
+  for (let i = 0; i < length; i++) {
+    out += CODE_ALPHABET[n % CODE_ALPHABET.length];
+    n = Math.floor(n / CODE_ALPHABET.length) || ((hash >>> (i * 3 + 1)) + i + 7);
+  }
+  return out;
+}
+
+export function isValidTuitionCode(raw: string | undefined | null): boolean {
+  if (!raw) return false;
+  return /^[A-Za-z0-9]{4,10}$/.test(raw.trim());
+}
+
+export function getTuitionCode(tuition: { id: string; tuitionCode?: string }): string {
+  if (tuition.tuitionCode && isValidTuitionCode(tuition.tuitionCode)) {
+    return tuition.tuitionCode.trim().toUpperCase();
+  }
+  return deriveShortCodeFromId(tuition.id);
+}
+
+export function buildTuitionShareUrl(tuitionId: string, tuitionCode?: string): string {
+  if (tuitionCode && isValidTuitionCode(tuitionCode)) {
+    return `${PUBLIC_SITE_URL}/?c=${encodeURIComponent(tuitionCode.trim().toUpperCase())}`;
+  }
   const safeId = encodeURIComponent(tuitionId.trim());
   return `${PUBLIC_SITE_URL}/?tuition=${safeId}`;
 }
@@ -339,6 +389,7 @@ export function buildApplicationShareUrl(applicationId: string, guardianPhoneKey
 
 export interface DeepLinkParams {
   tuitionId: string | null;
+  tuitionCode: string | null;
   applicationId: string | null;
   guardianPhoneKey: string | null;
 }
@@ -346,17 +397,18 @@ export interface DeepLinkParams {
 export function parseDeepLinkParams(search: string): DeepLinkParams {
   const params = new URLSearchParams(search);
   const idPattern = /^[a-zA-Z0-9_-]{1,128}$/;
+  const codePattern = /^[a-zA-Z0-9]{4,10}$/;
   const gKeyPattern = /^g_[a-f0-9]{32}$/;
 
   const rawTuition = params.get('tuition')?.trim() ?? '';
+  const rawCode = (params.get('c') || params.get('code') || '').trim();
   const rawApp = params.get('app')?.trim() ?? '';
   const rawG = params.get('g')?.trim() ?? '';
 
   return {
     tuitionId: idPattern.test(rawTuition) ? rawTuition : null,
+    tuitionCode: codePattern.test(rawCode) ? rawCode.toUpperCase() : null,
     applicationId: idPattern.test(rawApp) ? rawApp : null,
     guardianPhoneKey: gKeyPattern.test(rawG) ? rawG : null,
   };
 }
-
-

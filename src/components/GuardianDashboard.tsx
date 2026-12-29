@@ -19,6 +19,7 @@ import {
   GuardianSession,
   GuardianTuitionRecord,
   Language,
+  SiteCatalog,
   StudentGender,
   TuitionApplication,
   TuitionPostInput,
@@ -36,6 +37,7 @@ import {
   buildTuitionShareUrl,
   formatCurrencyBDT,
   formatRemainingTime,
+  getTuitionCode,
   isContactWindowExpired,
   normalizeBdPhone,
   toTelHref,
@@ -58,6 +60,7 @@ interface GuardianDashboardProps {
   userLocation: DetectedLocation | null;
   locating: boolean;
   onRefreshLocation: () => Promise<DetectedLocation | null>;
+  catalog?: SiteCatalog;
   onRequireAuth: () => void;
   onPostTuition: (data: TuitionPostInput) => Promise<void>;
   onUpdateTuition: (
@@ -86,6 +89,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
   userLocation,
   locating,
   onRefreshLocation,
+  catalog,
   onRequireAuth,
   onPostTuition,
   onUpdateTuition,
@@ -97,6 +101,10 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
 }) => {
   const t = getCopy(lang);
   const bn = lang === 'bn';
+  const classOptions = catalog?.studentClasses ?? STUDENT_CLASSES;
+  const curriculumOptions = catalog?.curriculums ?? CURRICULUMS;
+  const areaOptions = catalog?.areas ?? CHATTOGRAM_AREAS;
+  const subjectOptions = catalog?.subjects ?? SUBJECT_OPTIONS;
   const [tab, setTab] = useState<'post' | 'status' | 'notifications'>('post');
   const [editingPost, setEditingPost] = useState<GuardianTuitionRecord | null>(null);
   const [profileApp, setProfileApp] = useState<TuitionApplication | null>(null);
@@ -599,7 +607,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                     onChange={(e) => setStudentClass(e.target.value)}
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
                   >
-                    {STUDENT_CLASSES.map((c) => (
+                    {classOptions.map((c) => (
                       <option key={c} value={c}>{c}</option>
                     ))}
                   </select>
@@ -615,7 +623,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                     onChange={(e) => setCurriculum(e.target.value)}
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
                   >
-                    {CURRICULUMS.map((c) => (
+                    {curriculumOptions.map((c) => (
                       <option key={c} value={c}>{c}</option>
                     ))}
                   </select>
@@ -631,7 +639,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                     onChange={(e) => setArea(e.target.value)}
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
                   >
-                    {CHATTOGRAM_AREAS.map((a) => (
+                    {areaOptions.map((a) => (
                       <option key={a} value={a}>{a}</option>
                     ))}
                   </select>
@@ -770,7 +778,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                   {t.guardianDash.subjects} *
                 </span>
                 <div className="flex flex-wrap gap-2">
-                  {SUBJECT_OPTIONS.map((subj) => {
+                  {subjectOptions.map((subj) => {
                     const active = subjects.includes(subj);
                     return (
                       <button
@@ -873,6 +881,8 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                                 ? 'Open'
                                 : 'Open'}
                               {' · '}
+                              <span className="font-mono-nums">#{getTuitionCode(job)}</span>
+                              {' · '}
                               {postAppsCount} {bn ? 'টি আবেদন' : postAppsCount === 1 ? 'applicant' : 'applicants'}
                             </p>
                             <h3 className="font-display text-lg font-semibold text-[var(--text-primary)]">
@@ -952,7 +962,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                         </div>
 
                         <ShareLinkBar
-                          url={buildTuitionShareUrl(job.id)}
+                          url={buildTuitionShareUrl(job.id, getTuitionCode(job))}
                           lang={lang}
                           compact
                         />

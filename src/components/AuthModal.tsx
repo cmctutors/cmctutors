@@ -51,6 +51,7 @@ interface AuthModalProps {
     name: string;
   }) => Promise<void>;
   onResetPin: (role: UserRole, phone: string, newPin: string) => Promise<void>;
+  sessions?: string[];
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -65,6 +66,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onGuardianLogin,
   onGuardianRegister,
   onResetPin,
+  sessions,
 }) => {
   const bn = lang === 'bn';
   const [role, setRole] = useState<UserRole>(defaultRole);
@@ -77,7 +79,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [otp, setOtp] = useState('');
   const [name, setName] = useState('');
   const [year, setYear] = useState(CMC_YEARS[2].value);
-  const [batch, setBatch] = useState<string>('2023-24');
+  const sessionOptions = sessions && sessions.length > 0 ? sessions : [...CMC_SESSIONS];
+  const [batch, setBatch] = useState<string>(sessionOptions[2] ?? sessionOptions[0] ?? '2023-24');
   const [course, setCourse] = useState(CMC_COURSES[0].value);
   const [gender, setGender] = useState<Gender>('male');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -652,7 +655,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           onChange={(e) => setBatch(e.target.value)}
                           className="filter-select w-full min-h-[42px] pl-3 py-2 rounded-xl text-base sm:text-xs font-mono-nums glass-subtle text-[var(--text-primary)] cursor-pointer"
                         >
-                          {CMC_SESSIONS.map((s) => (
+                          {sessionOptions.map((s) => (
                             <option key={s} value={s}>
                               {s}
                             </option>

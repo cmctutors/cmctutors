@@ -21,6 +21,7 @@ import {
   GuardianNotification,
   GuardianSession,
   GuardianTuitionRecord,
+  SiteCatalog,
   StudentGender,
   TuitionApplication,
   TuitionPost,
@@ -33,6 +34,7 @@ import {
   UserRole,
   VerificationStatus,
 } from '../types';
+import { cleanCatalogList, DEFAULT_SITE_CATALOG } from '../data/seed';
 import {
   computePhoneKey,
   constantTimeEqual,
@@ -43,8 +45,11 @@ import {
 import {
   CMC_COLLEGE_NAME,
   COOLDOWN_MS,
+  generateTuitionCode,
+  getTuitionCode,
   isTuitionAvailableForApply,
   isValidBdPhone,
+  isValidTuitionCode,
   normalizeBdPhone,
 } from '../utils/rules';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
@@ -523,6 +528,37 @@ export async function fetchTuitionById(tuitionId: string): Promise<TuitionPost |
   }
 }
 
+export async function fetchTuitionByCode(code: string): Promise<TuitionPost | null> {
+  const safeCode = code.trim().toUpperCase();
+  if (!isValidTuitionCode(safeCode)) return null;
+  try {
+    const q = query(
+      collection(db, 'tuitions'),
+      where('tuitionCode', '==', safeCode),
+      limit(1)
+    );
+    const snap = await getDocs(q);
+    if (!snap.empty) {
+      const data = snap.docs[0].data() as TuitionPost;
+      return { ...data, createdAtMs: toMillis(data.createdAt) };
+    }
+    // Fallback for legacy tuitions created before tuitionCode field existed
+    const openSnap = await getDocs(
+      query(collection(db, 'tuitions'), where('status', 'in', ['open', 'matched']), limit(80))
+    );
+    for (const d of openSnap.docs) {
+      const data = d.data() as TuitionPost;
+      if (getTuitionCode(data) === safeCode) {
+        return { ...data, createdAtMs: toMillis(data.createdAt) };
+      }
+    }
+    return null;
+  } catch (error) {
+    console.warn('Tuition code lookup failed:', error);
+    return null;
+  }
+}
+
 export async function fetchAllTuitionsAdmin(): Promise<TuitionPost[]> {
   try {
     const q = query(collection(db, 'tuitions'), limit(60));
@@ -598,14 +634,19 @@ function buildOptionalTuitionFields(params: Partial<TuitionPostInput>) {
 
 export async function createTuitionPost(
   params: TuitionPostInput
-): Promise<{ id: string; guardianPhoneKey: string }> {
+): Promise<{ id: string; guardianPhoneKey: string; tuitionCode: string }> {
   const normalizedPhone = normalizeBdPhone(params.guardianPhone);
   const guardianPhoneKey = await computePhoneKey(normalizedPhone, 'g');
   const id = `tuition_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const tuitionCode =
+    params.tuitionCode && isValidTuitionCode(params.tuitionCode)
+      ? params.tuitionCode.trim().toUpperCase()
+      : generateTuitionCode(5);
   const { publicExtras, privateExtras } = buildOptionalTuitionFields(params);
 
   const shared = {
     id,
+    tuitionCode,
     guardianPhoneKey,
     title: params.title.trim().slice(0, 140),
     studentClass: params.studentClass.slice(0, 60),
@@ -638,7 +679,7 @@ export async function createTuitionPost(
       fullAddress: params.fullAddress.trim().slice(0, 240),
     });
     await batch.commit();
-    return { id, guardianPhoneKey };
+    return { id, guardianPhoneKey, tuitionCode };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `tuitions/${id}`);
   }
@@ -767,6 +808,7 @@ export async function submitTuitionApplication(params: {
   const appPayload = {
     id,
     tuitionId: params.tuition.id,
+    tuitionCode: getTuitionCode(params.tuition),
     tuitionTitle: params.tuition.title.slice(0, 140),
     guardianPhoneKey: gKey,
     tutorId: params.tutor.uid,
@@ -1128,3 +1170,55 @@ export async function deleteTutorAdmin(tutorId: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, `tutors/${tutorId}`);
   }
 }
+
+export async function fetchSiteCatalog(): Promise<SiteCatalog> {
+  try {
+    const snap = await getDoc(doc(db, 'site_config', 'catalog'));
+    if (!snap.exists()) {
+      return {
+        sessions: [...DEFAULT_SITE_CATALOG.sessions],
+        areas: [...DEFAULT_SITE_CATALOG.areas],
+        subjects: [...DEFAULT_SITE_CATALOG.subjects],
+        studentClasses: [...DEFAULT_SITE_CATALOG.studentClasses],
+        curriculums: [...DEFAULT_SITE_CATALOG.curriculums],
+      };
+    }
+    const raw = snap.data() as Partial<SiteCatalog>;
+    return {
+      sessions: cleanCatalogList(raw.sessions, DEFAULT_SITE_CATALOG.sessions),
+      areas: cleanCatalogList(raw.areas, DEFAULT_SITE_CATALOG.areas),
+      subjects: cleanCatalogList(raw.subjects, DEFAULT_SITE_CATALOG.subjects),
+      studentClasses: cleanCatalogList(raw.studentClasses, DEFAULT_SITE_CATALOG.studentClasses),
+      curriculums: cleanCatalogList(raw.curriculums, DEFAULT_SITE_CATALOG.curriculums),
+    };
+  } catch (error) {
+    console.warn('Site catalog fetch failed, using defaults:', error);
+    return {
+      sessions: [...DEFAULT_SITE_CATALOG.sessions],
+      areas: [...DEFAULT_SITE_CATALOG.areas],
+      subjects: [...DEFAULT_SITE_CATALOG.subjects],
+      studentClasses: [...DEFAULT_SITE_CATALOG.studentClasses],
+      curriculums: [...DEFAULT_SITE_CATALOG.curriculums],
+    };
+  }
+}
+
+export async function saveSiteCatalog(catalog: SiteCatalog): Promise<SiteCatalog> {
+  const sanitized: SiteCatalog = {
+    sessions: cleanCatalogList(catalog.sessions, DEFAULT_SITE_CATALOG.sessions),
+    areas: cleanCatalogList(catalog.areas, DEFAULT_SITE_CATALOG.areas),
+    subjects: cleanCatalogList(catalog.subjects, DEFAULT_SITE_CATALOG.subjects),
+    studentClasses: cleanCatalogList(catalog.studentClasses, DEFAULT_SITE_CATALOG.studentClasses),
+    curriculums: cleanCatalogList(catalog.curriculums, DEFAULT_SITE_CATALOG.curriculums),
+  };
+  try {
+    await setDoc(doc(db, 'site_config', 'catalog'), {
+      ...sanitized,
+      updatedAt: serverTimestamp(),
+    });
+    return sanitized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'site_config/catalog');
+  }
+}
+

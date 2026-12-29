@@ -114,3 +114,29 @@ export const CURRICULUMS = [
   'English Medium (Edexcel)',
   'Admission Batch',
 ];
+
+export const DEFAULT_SITE_CATALOG = {
+  sessions: [...CMC_SESSIONS],
+  areas: [...CHATTOGRAM_AREAS],
+  subjects: [...SUBJECT_OPTIONS],
+  studentClasses: [...STUDENT_CLASSES],
+  curriculums: [...CURRICULUMS],
+};
+
+export function cleanCatalogList(items: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(items)) return [...fallback];
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const item of items) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim().slice(0, 60);
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(trimmed);
+    if (cleaned.length >= 60) break;
+  }
+  return cleaned.length > 0 ? cleaned : [...fallback];
+}
+

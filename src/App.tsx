@@ -7,6 +7,7 @@ import {
   GuardianSession,
   GuardianTuitionRecord,
   Language,
+  SiteCatalog,
   TuitionApplication,
   TuitionPost,
   TuitionPostInput,
@@ -17,6 +18,7 @@ import {
   UserRole,
   VerificationStatus,
 } from './types';
+import { DEFAULT_SITE_CATALOG } from './data/seed';
 import { auth, googleProvider } from './lib/firebase';
 import {
   confirmApplicationContact,
@@ -30,6 +32,8 @@ import {
   fetchGuardianTuitionsByPhoneKey,
   fetchOpenTuitions,
   fetchOwnTutorProfile,
+  fetchSiteCatalog,
+  fetchTuitionByCode,
   fetchTuitionById,
   fetchTutorApplications,
   fetchTutorDocument,
@@ -40,6 +44,7 @@ import {
   registerTutorWithPhonePin,
   resetPinWithVerifiedPhone,
   respondToApplication,
+  saveSiteCatalog,
   saveTutorProfileAndDocs,
   shareTutorPhoneOnAcceptedApp,
   submitTuitionApplication,
@@ -51,6 +56,7 @@ import {
 } from './lib/firestoreService';
 import {
   computeCooldownState,
+  getTuitionCode,
   isAuthorizedAdminEmail,
   parseDeepLinkParams,
 } from './utils/rules';
@@ -72,7 +78,7 @@ function MainApp() {
   const [view, setView] = useState<AppView>(() => {
     if (typeof window !== 'undefined') {
       const deep = parseDeepLinkParams(window.location.search);
-      if (deep.tuitionId) return 'tuitions';
+      if (deep.tuitionId || deep.tuitionCode) return 'tuitions';
       if (sessionStorage.getItem('omega_guardian_session')) return 'guardian';
       if (sessionStorage.getItem('omega_tutor_session')) return 'tuitions';
     }
@@ -123,7 +129,7 @@ function MainApp() {
       Boolean(sessionStorage.getItem('omega_guardian_session'));
     if (hasSession) return false;
     const deep = parseDeepLinkParams(window.location.search);
-    if (deep.tuitionId) return false;
+    if (deep.tuitionId || deep.tuitionCode) return false;
     if (sessionStorage.getItem('cmc_login_popup_seen') === '1') return false;
     return true;
   });
@@ -140,6 +146,13 @@ function MainApp() {
 
   const [publicTuitions, setPublicTuitions] = useState<TuitionPost[]>([]);
   const [deepLinkTuition, setDeepLinkTuition] = useState<TuitionPost | null>(null);
+  const [catalog, setCatalog] = useState<SiteCatalog>(() => ({
+    sessions: [...DEFAULT_SITE_CATALOG.sessions],
+    areas: [...DEFAULT_SITE_CATALOG.areas],
+    subjects: [...DEFAULT_SITE_CATALOG.subjects],
+    studentClasses: [...DEFAULT_SITE_CATALOG.studentClasses],
+    curriculums: [...DEFAULT_SITE_CATALOG.curriculums],
+  }));
 
   // Tutor state (scoped to logged-in tutor only)
   const [ownTutorProfile, setOwnTutorProfile] = useState<TutorProfile | null>(null);
@@ -233,21 +246,40 @@ function MainApp() {
     return remoteTuitions;
   };
 
-  // Load open tuitions and resolve ?tuition=<id> deep link
+  // Load live catalog options + open tuitions and resolve ?c=<code> or ?tuition=<id> deep links
   useEffect(() => {
+    void fetchSiteCatalog().then(setCatalog);
     void loadPublicTuitions().then(async (list) => {
       const deep = parseDeepLinkParams(window.location.search);
-      if (!deep.tuitionId) return;
-      const hit = list.find((t) => t.id === deep.tuitionId);
-      if (hit) {
-        setDeepLinkTuition(hit);
-        setView('tuitions');
-        return;
+      if (!deep.tuitionId && !deep.tuitionCode) return;
+
+      if (deep.tuitionCode) {
+        const hitByCode = list.find((t) => getTuitionCode(t) === deep.tuitionCode);
+        if (hitByCode) {
+          setDeepLinkTuition(hitByCode);
+          setView('tuitions');
+          return;
+        }
+        const remoteByCode = await fetchTuitionByCode(deep.tuitionCode);
+        if (remoteByCode) {
+          setDeepLinkTuition(remoteByCode);
+          setView('tuitions');
+          return;
+        }
       }
-      const remote = await fetchTuitionById(deep.tuitionId);
-      if (remote) {
-        setDeepLinkTuition(remote);
-        setView('tuitions');
+
+      if (deep.tuitionId) {
+        const hit = list.find((t) => t.id === deep.tuitionId);
+        if (hit) {
+          setDeepLinkTuition(hit);
+          setView('tuitions');
+          return;
+        }
+        const remote = await fetchTuitionById(deep.tuitionId);
+        if (remote) {
+          setDeepLinkTuition(remote);
+          setView('tuitions');
+        }
       }
     });
   }, []);
@@ -937,6 +969,7 @@ function MainApp() {
             userLocation={userLocation}
             preferredAreas={ownTutorProfile?.preferredAreas ?? []}
             preferredSubjects={ownTutorProfile?.subjects ?? []}
+            catalog={catalog}
             deepLinkTuition={deepLinkTuition}
             onClearDeepLink={() => setDeepLinkTuition(null)}
             onRequireAuth={() => openAuthModal('tutor')}
@@ -956,6 +989,7 @@ function MainApp() {
             userLocation={userLocation}
             locating={locating}
             onRefreshLocation={() => refreshLocation(false)}
+            catalog={catalog}
             onRequireAuth={() => openAuthModal('guardian')}
             onPostTuition={handlePostTuition}
             onUpdateTuition={handleUpdateTuition}
@@ -977,6 +1011,7 @@ function MainApp() {
             cooldown={cooldown}
             nowMs={nowMs}
             userLocation={userLocation}
+            catalog={catalog}
             onRequireAuth={() => openAuthModal('tutor')}
             onSaveProfile={handleSaveTutorProfile}
             onSharePhone={handleSharePhone}
@@ -1004,6 +1039,14 @@ function MainApp() {
             onUpdateTuitionStatus={handleUpdateTuitionStatus}
             onDeleteTuition={handleDeleteTuition}
             onPostTuition={handlePostTuition}
+            catalog={catalog}
+            onSaveCatalog={async (nextCatalog) => {
+              const saved = await saveSiteCatalog(nextCatalog);
+              setCatalog(saved);
+              showToast(
+                lang === 'bn' ? 'অপশন ও সেশন সংরক্ষিত হয়েছে।' : 'Options & sessions saved.'
+              );
+            }}
           />
         )}
       </main>
@@ -1022,6 +1065,7 @@ function MainApp() {
         onGuardianLogin={handleGuardianLogin}
         onGuardianRegister={handleGuardianRegister}
         onResetPin={handleResetPin}
+        sessions={catalog.sessions}
       />
 
       {toast && (

@@ -7,6 +7,15 @@ export type VerificationStatus = 'pending' | 'approved' | 'rejected';
 export type TuitionStatus = 'open' | 'matched' | 'closed';
 export type ApplicationStatus = 'pending' | 'accepted' | 'declined';
 
+export interface SiteCatalog {
+  sessions: string[];
+  areas: string[];
+  subjects: string[];
+  studentClasses: string[];
+  curriculums: string[];
+  updatedAt?: unknown;
+}
+
 export type AppView =
   | 'home'
   | 'tuitions'
@@ -81,6 +90,7 @@ export interface TutorDocument {
 
 export interface TuitionPost {
   id: string;
+  tuitionCode?: string;
   guardianPhoneKey: string;
   title: string;
   studentClass: string;
@@ -122,6 +132,7 @@ export interface GuardianTuitionRecord extends TuitionPost {
 
 export interface TuitionPostInput {
   title: string;
+  tuitionCode?: string;
   studentClass: string;
   curriculum: string;
   subjects: string[];
@@ -152,6 +163,7 @@ export interface TuitionPostInput {
 export interface TuitionApplication {
   id: string;
   tuitionId: string;
+  tuitionCode?: string;
   tuitionTitle: string;
   guardianPhoneKey: string;
   tutorId: string;

@@ -9,6 +9,8 @@ import {
   detectMultiClick,
   detectTripleClick,
   formatRemainingTime,
+  generateTuitionCode,
+  getTuitionCode,
   getVisibleTuitionsForTutor,
   isAuthorizedAdminEmail,
   isContactWindowExpired,
@@ -270,28 +272,42 @@ test('builds safe tel: href links from BD phone numbers', () => {
 });
 
 test('builds and sanitizes shareable tuition and application deep links', () => {
+  const code = generateTuitionCode(5);
+  assert.match(code, /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$/);
+  assert.equal(
+    buildTuitionShareUrl('tuition_123_abc', 'k4m9p'),
+    'https://cmctutors.vercel.app/?c=K4M9P'
+  );
   assert.equal(
     buildTuitionShareUrl('tuition_123_abc'),
     'https://cmctutors.vercel.app/?tuition=tuition_123_abc'
   );
+  assert.equal(getTuitionCode({ id: 'tuition_123_abc', tuitionCode: 'k4m9p' }), 'K4M9P');
+  const fallbackA = getTuitionCode({ id: 'tuition_legacy_1' });
+  const fallbackB = getTuitionCode({ id: 'tuition_legacy_1' });
+  assert.equal(fallbackA, fallbackB);
+  assert.equal(fallbackA.length, 5);
+
   const gKey = 'g_0123456789abcdef0123456789abcdef';
   assert.equal(
     buildApplicationShareUrl('app_99_xyz', gKey),
     `https://cmctutors.vercel.app/?app=app_99_xyz&g=${gKey}`
   );
   assert.deepEqual(
-    parseDeepLinkParams(`?tuition=tuition_123_abc&app=app_99_xyz&g=${gKey}`),
+    parseDeepLinkParams(`?c=k4m9p&tuition=tuition_123_abc&app=app_99_xyz&g=${gKey}`),
     {
       tuitionId: 'tuition_123_abc',
+      tuitionCode: 'K4M9P',
       applicationId: 'app_99_xyz',
       guardianPhoneKey: gKey,
     }
   );
   // Reject malformed / injection attempts
   assert.deepEqual(
-    parseDeepLinkParams('?tuition=<script>&app=a/b&g=badkey'),
+    parseDeepLinkParams('?c=<x>&tuition=<script>&app=a/b&g=badkey'),
     {
       tuitionId: null,
+      tuitionCode: null,
       applicationId: null,
       guardianPhoneKey: null,
     }

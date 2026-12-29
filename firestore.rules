@@ -125,7 +125,7 @@ service cloud.firestore {
           'acceptedTutorId', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'guardianPhoneKey', 'title', 'studentClass',
+          'id', 'tuitionCode', 'guardianPhoneKey', 'title', 'studentClass',
           'curriculum', 'subjects', 'area', 'addressHint', 'daysPerWeek',
           'duration', 'salary', 'genderPreference', 'notes', 'status',
           'acceptedTutorId', 'studentGender', 'studentSchool', 'preferredTime',
@@ -134,6 +134,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
+        && (!('tuitionCode' in data) || (data.tuitionCode is string && data.tuitionCode.matches('^[A-Z0-9]{4,10}$')))
         && isGuardianPhoneKey(data.guardianPhoneKey)
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
         && data.studentClass is string && data.studentClass.size() >= 1 && data.studentClass.size() <= 60
@@ -170,7 +171,7 @@ service cloud.firestore {
           'status', 'acceptedTutorId', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'guardianPhoneKey', 'guardianPhone', 'guardianName', 'studentName',
+          'id', 'tuitionCode', 'guardianPhoneKey', 'guardianPhone', 'guardianName', 'studentName',
           'fullAddress', 'title',
           'studentClass', 'curriculum', 'subjects', 'area', 'addressHint',
           'daysPerWeek', 'duration', 'salary', 'genderPreference', 'notes',
@@ -182,6 +183,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
+        && (!('tuitionCode' in data) || (data.tuitionCode is string && data.tuitionCode.matches('^[A-Z0-9]{4,10}$')))
         && isGuardianPhoneKey(data.guardianPhoneKey)
         && data.guardianPhone is string && data.guardianPhone.size() >= 6 && data.guardianPhone.size() <= 32
         && (!('guardianName' in data) || (data.guardianName is string && data.guardianName.size() <= 100))
@@ -228,7 +230,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'tuitionId', 'tuitionTitle', 'guardianPhoneKey', 'tutorId',
+          'id', 'tuitionId', 'tuitionCode', 'tuitionTitle', 'guardianPhoneKey', 'tutorId',
           'tutorName', 'tutorYear', 'tutorBatch', 'tutorCourse',
           'tutorSubjects', 'tutorExperience', 'tutorBio', 'tutorPhotoUrl',
           'tutorGender', 'tutorVerified',
@@ -246,6 +248,7 @@ service cloud.firestore {
         ])
         && isValidId(data.id)
         && isValidId(data.tuitionId)
+        && (!('tuitionCode' in data) || (data.tuitionCode is string && data.tuitionCode.matches('^[A-Z0-9]{4,10}$')))
         && data.tuitionTitle is string && data.tuitionTitle.size() <= 140
         && isGuardianPhoneKey(data.guardianPhoneKey)
         && isValidId(data.tutorId)
@@ -317,11 +320,36 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidCatalogList(items) {
+      return items is list && items.size() >= 1 && items.size() <= 60 && items[0] is string;
+    }
+
+    function isValidSiteCatalog(data) {
+      return data.keys().hasAll(['sessions', 'areas', 'subjects', 'studentClasses', 'curriculums', 'updatedAt'])
+        && data.keys().hasOnly(['sessions', 'areas', 'subjects', 'studentClasses', 'curriculums', 'updatedAt'])
+        && isValidCatalogList(data.sessions)
+        && isValidCatalogList(data.areas)
+        && isValidCatalogList(data.subjects)
+        && isValidCatalogList(data.studentClasses)
+        && isValidCatalogList(data.curriculums)
+        && data.updatedAt is timestamp;
+    }
+
     // ---- Admins Registry ----
     match /admins/{adminId} {
       allow get: if isVerified() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
       allow list: if isAdmin();
       allow create, update, delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // ---- Dynamic Site Catalog (Sessions, Areas, Subjects, Classes, Curriculums) ----
+    match /site_config/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && configId == 'catalog'
+        && isValidSiteCatalog(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(configId);
     }
 
     // ---- Tutor Mobile+PIN Auth (Hashed PBKDF2, Non-enumerable) ----

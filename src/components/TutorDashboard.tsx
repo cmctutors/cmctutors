@@ -3,6 +3,7 @@ import { Clock, MapPin, Phone, PhoneCall, Upload } from 'lucide-react';
 import {
   Gender,
   Language,
+  SiteCatalog,
   TuitionApplication,
   TutorDocument,
   TutorProfile,
@@ -38,6 +39,7 @@ interface TutorDashboardProps {
   cooldown: CooldownState;
   nowMs: number;
   userLocation?: DetectedLocation | null;
+  catalog?: SiteCatalog;
   onRequireAuth: () => void;
   onSaveProfile: (params: {
     name: string;
@@ -71,6 +73,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
   cooldown,
   nowMs,
   userLocation,
+  catalog,
   onRequireAuth,
   onSaveProfile,
   onSharePhone,
@@ -428,10 +431,10 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   onChange={(e) => setBatch(e.target.value)}
                   className="filter-select w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)] cursor-pointer"
                 >
-                  {batch && !(CMC_SESSIONS as readonly string[]).includes(batch) && (
+                  {batch && !(catalog?.sessions ?? [...CMC_SESSIONS]).includes(batch) && (
                     <option value={batch}>{batch}</option>
                   )}
-                  {CMC_SESSIONS.map((s) => (
+                  {(catalog?.sessions ?? [...CMC_SESSIONS]).map((s) => (
                     <option key={s} value={s}>
                       {s}
                     </option>
@@ -493,14 +496,14 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                 {t.tutorDash.subjects} *
               </span>
               <div className="flex flex-wrap gap-2">
-                {SUBJECT_OPTIONS.map((subj) => {
+                {(catalog?.subjects ?? SUBJECT_OPTIONS).map((subj) => {
                   const active = subjects.includes(subj);
                   return (
                     <button
                       key={subj}
                       type="button"
                       onClick={() => toggleItem(subjects, subj, setSubjects, 12)}
-                      className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                      className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${
                         active
                           ? 'btn-glass-primary'
                           : 'btn-glass-3d text-[var(--text-secondary)]'
@@ -519,7 +522,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                 {t.tutorDash.preferredAreas}
               </span>
               <div className="flex flex-wrap gap-2">
-                {CHATTOGRAM_AREAS.map((a) => {
+                {(catalog?.areas ?? CHATTOGRAM_AREAS).map((a) => {
                   const active = preferredAreas.includes(a);
                   return (
                     <button

@@ -9,7 +9,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { GenderPreference, Language, TuitionApplication, TuitionPost } from '../types';
+import { GenderPreference, Language, SiteCatalog, TuitionApplication, TuitionPost } from '../types';
 import { getCopy } from '../i18n/translations';
 import { CHATTOGRAM_AREAS, SUBJECT_OPTIONS } from '../data/seed';
 import {
@@ -17,6 +17,7 @@ import {
   CooldownState,
   formatCurrencyBDT,
   formatRemainingTime,
+  getTuitionCode,
   getVisibleTuitionsForTutor,
 } from '../utils/rules';
 import { DetectedLocation } from '../utils/location';
@@ -36,6 +37,7 @@ interface TuitionBoardProps {
   userLocation: DetectedLocation | null;
   preferredAreas?: string[];
   preferredSubjects?: string[];
+  catalog?: SiteCatalog;
   deepLinkTuition?: TuitionPost | null;
   onClearDeepLink?: () => void;
   onRequireAuth: () => void;
@@ -57,6 +59,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
   userLocation,
   preferredAreas = [],
   preferredSubjects = [],
+  catalog,
   deepLinkTuition = null,
   onClearDeepLink,
   onRequireAuth,
@@ -65,6 +68,8 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
 }) => {
   const t = getCopy(lang);
   const bn = lang === 'bn';
+  const areaOptions = catalog?.areas ?? CHATTOGRAM_AREAS;
+  const subjectOptions = catalog?.subjects ?? SUBJECT_OPTIONS;
   const [area, setArea] = useState('');
   const [subject, setSubject] = useState('');
   const [genderPref, setGenderPref] = useState<'all' | GenderPreference>('all');
@@ -108,8 +113,9 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
       if (subject && !job.subjects.includes(subject)) return false;
       if (genderPref !== 'all' && job.genderPreference !== genderPref) return false;
       if (q) {
-        const hay = `${job.area} ${job.studentClass} ${job.subjects.join(' ')} ${job.curriculum} ${job.addressHint} ${job.studentSchool ?? ''} ${job.preferredTime ?? ''} ${job.notes}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        const code = getTuitionCode(job);
+        const hay = `${code} ${job.area} ${job.studentClass} ${job.subjects.join(' ')} ${job.curriculum} ${job.addressHint} ${job.studentSchool ?? ''} ${job.preferredTime ?? ''} ${job.notes}`.toLowerCase();
+        if (!hay.includes(q.replace(/^#/, ''))) return false;
       }
       return true;
     });
@@ -235,7 +241,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
               className="filter-select w-full h-10 pl-2.5 sm:pl-3 rounded-xl text-sm glass-subtle text-[var(--text-primary)] truncate focus:outline-none focus:ring-2 focus:ring-[var(--accent)] cursor-pointer"
             >
               <option value="">{bn ? 'এলাকা' : 'Area'}</option>
-              {CHATTOGRAM_AREAS.map((a) => (
+              {areaOptions.map((a) => (
                 <option key={a} value={a}>
                   {a}
                 </option>
@@ -254,7 +260,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
               className="filter-select w-full h-10 pl-2.5 sm:pl-3 rounded-xl text-sm glass-subtle text-[var(--text-primary)] truncate focus:outline-none focus:ring-2 focus:ring-[var(--accent)] cursor-pointer"
             >
               <option value="">{bn ? 'বিষয়' : 'Subject'}</option>
-              {SUBJECT_OPTIONS.map((s) => (
+              {subjectOptions.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
@@ -359,6 +365,9 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                       <span>{job.area}</span>
                     </p>
                     <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono-nums text-[11px] font-medium text-[var(--text-muted)]">
+                        #{getTuitionCode(job)}
+                      </span>
                       {recommended && (
                         <span className="text-[11px] font-medium text-[var(--accent)]">
                           {bn ? 'সেরা ম্যাচ' : 'Match'}
@@ -498,7 +507,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
 
             <div className="space-y-1 pr-9">
               <p className="text-xs font-medium text-[var(--accent)]">
-                {selectedTuition.area}
+                <span className="font-mono-nums">#{getTuitionCode(selectedTuition)}</span> · {selectedTuition.area}
                 {selectedTuition.addressHint ? ` · ${selectedTuition.addressHint}` : ''}
               </p>
               <h2 id="apply-modal-title" className="font-display text-xl font-semibold text-[var(--text-primary)]">
@@ -594,9 +603,9 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                 </div>
 
                 <ShareLinkBar
-                  url={buildTuitionShareUrl(selectedTuition.id)}
+                  url={buildTuitionShareUrl(selectedTuition.id, getTuitionCode(selectedTuition))}
                   lang={lang}
-                  label={bn ? 'শেয়ার লিংক' : 'Share tuition link'}
+                  label={`${bn ? 'শেয়ার লিংক' : 'Short link'} (#${getTuitionCode(selectedTuition)})`}
                 />
 
                 <button
