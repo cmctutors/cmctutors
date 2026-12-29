@@ -9,7 +9,7 @@ import {
   TutorProfile,
   TutorSession,
 } from '../types';
-import { getCopy } from '../i18n/translations';
+import { useSiteCopy } from '../i18n/SiteContentContext';
 import {
   CHATTOGRAM_AREAS,
   CMC_COURSES,
@@ -79,7 +79,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
   onSharePhone,
   onConfirmContact,
 }) => {
-  const t = getCopy(lang);
+  const t = useSiteCopy(lang);
   const bn = lang === 'bn';
   const [tab, setTab] = useState<'profile' | 'apps'>('profile');
 

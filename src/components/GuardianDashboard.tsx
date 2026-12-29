@@ -25,7 +25,7 @@ import {
   TuitionPostInput,
   TuitionStatus,
 } from '../types';
-import { getCopy } from '../i18n/translations';
+import { useSiteCopy } from '../i18n/SiteContentContext';
 import {
   CHATTOGRAM_AREAS,
   CURRICULUMS,
@@ -99,7 +99,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
   onConfirmContact,
   onMarkNotificationsRead,
 }) => {
-  const t = getCopy(lang);
+  const t = useSiteCopy(lang);
   const bn = lang === 'bn';
   const classOptions = catalog?.studentClasses ?? STUDENT_CLASSES;
   const curriculumOptions = catalog?.curriculums ?? CURRICULUMS;
@@ -1009,7 +1009,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                               referrerPolicy="no-referrer"
                               className="w-16 h-16 rounded-2xl object-cover object-top shrink-0 border border-[var(--border-glass)]"
                             />
-                            <div className="space-y-1">
+                            <div className="space-y-1 min-w-0">
                               <p className="text-xs text-[var(--accent)] font-medium">
                                 {app.tuitionTitle}
                               </p>
@@ -1017,11 +1017,24 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                                 {app.tutorName}
                               </h3>
                               <p className="text-xs text-[var(--text-secondary)]">
-                                CMC · {app.tutorYear} ({app.tutorBatch}) · {app.tutorCourse}
+                                Chittagong Medical College · {app.tutorYear} ({app.tutorBatch})
                               </p>
                               <p className="text-xs text-[var(--text-muted)]">
-                                {app.tutorSubjects.join(' · ')}
+                                {bn ? 'লিঙ্গ: ' : 'Gender: '}
+                                {app.tutorGender === 'female'
+                                  ? bn
+                                    ? 'মহিলা'
+                                    : 'Female'
+                                  : bn
+                                  ? 'পুরুষ'
+                                  : 'Male'}
                               </p>
+                              {app.tutorExperience && (
+                                <p className="text-xs text-[var(--text-secondary)]">
+                                  {bn ? 'অভিজ্ঞতা: ' : 'Experience: '}
+                                  {app.tutorExperience}
+                                </p>
+                              )}
                             </div>
                           </div>
 
@@ -1197,8 +1210,8 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                         </p>
                         <p className="text-sm font-semibold text-[var(--text-primary)]">
                           {bn
-                            ? `${n.tutorName} (${n.tutorYear}, ${n.tutorCourse}) আপনার টিউশনে আবেদন করেছেন`
-                            : `${n.tutorName} (${n.tutorYear}, ${n.tutorCourse}) applied to your tuition`}
+                            ? `${n.tutorName} (${n.tutorYear}) আপনার টিউশনে আবেদন করেছেন`
+                            : `${n.tutorName} (${n.tutorYear}) applied to your tuition`}
                         </p>
                         <p className="text-xs text-[var(--text-secondary)]">{n.tuitionTitle}</p>
                       </div>
@@ -1260,8 +1273,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                       {profileApp.tutorName}
                     </h2>
                     <p className="text-xs text-[var(--text-secondary)]">
-                      Chittagong Medical College · {profileApp.tutorYear} ({profileApp.tutorBatch}) ·{' '}
-                      {profileApp.tutorCourse}
+                      Chittagong Medical College · {profileApp.tutorYear} ({profileApp.tutorBatch})
                     </p>
                   </div>
                 </div>
@@ -1269,10 +1281,18 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                 <div className="glass-subtle rounded-2xl p-4 space-y-2 text-xs">
                   <p>
                     <span className="font-semibold text-[var(--text-primary)]">
-                      {bn ? 'বিষয়সমূহ: ' : 'Subjects: '}
+                      {bn ? 'কলেজ: ' : 'College: '}
                     </span>
                     <span className="text-[var(--text-secondary)]">
-                      {profileApp.tutorSubjects.join(', ')}
+                      Chittagong Medical College
+                    </span>
+                  </p>
+                  <p>
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {bn ? 'সেশন ও বর্ষ: ' : 'Session & Year: '}
+                    </span>
+                    <span className="text-[var(--text-secondary)]">
+                      {profileApp.tutorBatch} · {profileApp.tutorYear}
                     </span>
                   </p>
                   <p>
@@ -1289,27 +1309,6 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                         : 'Male'}
                     </span>
                   </p>
-                  {profileApp.tutorPreferredAreas && profileApp.tutorPreferredAreas.length > 0 && (
-                    <p>
-                      <span className="font-semibold text-[var(--text-primary)]">
-                        {bn ? 'এলাকা: ' : 'Areas: '}
-                      </span>
-                      <span className="text-[var(--text-secondary)]">
-                        {profileApp.tutorPreferredAreas.join(', ')}
-                      </span>
-                    </p>
-                  )}
-                  {typeof profileApp.tutorExpectedSalary === 'number' &&
-                    profileApp.tutorExpectedSalary > 0 && (
-                      <p>
-                        <span className="font-semibold text-[var(--text-primary)]">
-                          {bn ? 'সম্মানী: ' : 'Salary: '}
-                        </span>
-                        <span className="text-[var(--text-secondary)] font-mono-nums">
-                          {formatCurrencyBDT(profileApp.tutorExpectedSalary, lang)}
-                        </span>
-                      </p>
-                    )}
                   <p>
                     <span className="font-semibold text-[var(--text-primary)]">
                       {bn ? 'অভিজ্ঞতা: ' : 'Experience: '}
@@ -1318,16 +1317,11 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                       {profileApp.tutorExperience || (bn ? 'উল্লেখ নেই' : 'Not provided')}
                     </span>
                   </p>
-                  {profileApp.tutorBio && (
-                    <p>
-                      <span className="font-semibold text-[var(--text-primary)]">
-                        {bn ? 'পরিচিতি: ' : 'Bio: '}
-                      </span>
-                      <span className="text-[var(--text-secondary)]">{profileApp.tutorBio}</span>
-                    </p>
-                  )}
                   {profileApp.message && (
                     <p className="pt-2 border-t border-[var(--border-glass)] text-[var(--text-secondary)]">
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        {bn ? 'নোট / বার্তা: ' : 'Note / Message: '}
+                      </span>
                       “{profileApp.message}”
                     </p>
                   )}

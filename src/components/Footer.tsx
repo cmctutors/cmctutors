@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { Language } from '../types';
-import { getCopy } from '../i18n/translations';
+import { useSiteCopy } from '../i18n/SiteContentContext';
 import { detectMultiClick } from '../utils/rules';
 
 interface FooterProps {
@@ -9,7 +9,7 @@ interface FooterProps {
 }
 
 export const Footer: React.FC<FooterProps> = ({ lang, onTriggerAdmin }) => {
-  const t = getCopy(lang);
+  const t = useSiteCopy(lang);
   const clickTimestampsRef = useRef<number[]>([]);
 
   const handleCopyrightClick = () => {

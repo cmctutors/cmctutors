@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, GraduationCap, ShieldCheck } from 'lucide-react';
 import { AppView, Language, TuitionPost } from '../types';
-import { getCopy } from '../i18n/translations';
+import { useSiteCopy } from '../i18n/SiteContentContext';
 import { HERO_CAMPUS_IMAGE } from '../data/seed';
 import { formatCurrencyBDT } from '../utils/rules';
 
@@ -19,7 +19,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onApplyTuition,
 }) => {
   const [heroError, setHeroError] = useState(false);
-  const t = getCopy(lang);
+  const t = useSiteCopy(lang);
   const bn = lang === 'bn';
   const openCount = tuitions.filter((x) => x.status === 'open').length;
 

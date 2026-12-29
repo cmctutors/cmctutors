@@ -12,7 +12,6 @@ import {
   updateDoc,
   where,
   writeBatch,
-  type WriteBatch,
 } from 'firebase/firestore';
 import {
   ApplicationStatus,
@@ -23,6 +22,7 @@ import {
   GuardianSession,
   GuardianTuitionRecord,
   SiteCatalog,
+  SiteContent,
   StudentGender,
   TuitionApplication,
   TuitionPost,
@@ -36,6 +36,7 @@ import {
   VerificationStatus,
 } from '../types';
 import { cleanCatalogList, DEFAULT_SITE_CATALOG } from '../data/seed';
+import { sanitizeSiteContent } from '../i18n/SiteContentContext';
 import {
   computePhoneKey,
   constantTimeEqual,
@@ -1234,611 +1235,160 @@ export async function shareTutorPhoneOnAcceptedApp(
 }
 
 export async function deleteTutorAdmin(tutorId: string): Promise<void> {
-  await deleteTutorCompletelyAdmin(tutorId);
-}
-
-async function commitBatchOps(ops: Array<(batch: WriteBatch) => void>): Promise<void> {
-  const CHUNK_SIZE = 400;
-  for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
-    const batch = writeBatch(db);
-    const slice = ops.slice(i, i + CHUNK_SIZE);
-    for (const op of slice) {
-      op(batch);
-    }
-    await batch.commit();
-  }
-}
-
-export async function fetchAllTutorDocsAdmin(): Promise<Record<string, TutorDocument>> {
-  try {
-    const q = query(collection(db, 'tutor_documents'), limit(100));
-    const snap = await getDocs(q);
-    const out: Record<string, TutorDocument> = {};
-    for (const d of snap.docs) {
-      out[d.id] = d.data() as TutorDocument;
-    }
-    return out;
-  } catch (error) {
-    console.warn('Admin tutor docs fetch failed:', error);
-    return {};
-  }
-}
-
-export async function fetchAllGuardianTuitionsMapAdmin(
-  tuitions: TuitionPost[]
-): Promise<Record<string, GuardianTuitionRecord>> {
-  const out: Record<string, GuardianTuitionRecord> = {};
-  await Promise.all(
-    tuitions.map(async (job) => {
-      try {
-        const snap = await getDoc(
-          doc(db, 'guardian_tuitions', job.guardianPhoneKey, 'posts', job.id)
-        );
-        if (snap.exists()) {
-          const data = snap.data() as GuardianTuitionRecord;
-          out[job.id] = { ...data, createdAtMs: toMillis(data.createdAt) };
-        }
-      } catch {
-        // Skip unreadable private doc
-      }
-    })
-  );
-  return out;
-}
-
-export async function adminUpdateTutor(
-  tutorId: string,
-  tutorPatch: {
-    name?: string;
-    year?: string;
-    batch?: string;
-    course?: string;
-    subjects?: string[];
-    experience?: string;
-    preferredAreas?: string[];
-    expectedSalary?: number;
-    gender?: Gender;
-    bio?: string;
-    verified?: boolean;
-    verificationStatus?: VerificationStatus;
-    cooldownUntilMs?: number;
-    activeApplicationId?: string;
-  },
-  docPatch?: {
-    phone?: string;
-    birthYear?: number;
-    existingDoc?: TutorDocument | null;
-  }
-): Promise<void> {
-  const cleanTutorPatch: Record<string, unknown> = {
-    updatedAt: serverTimestamp(),
-  };
-  if (typeof tutorPatch.name === 'string' && tutorPatch.name.trim()) {
-    cleanTutorPatch.name = tutorPatch.name.trim().slice(0, 100);
-  }
-  if (typeof tutorPatch.year === 'string' && tutorPatch.year.trim()) {
-    cleanTutorPatch.year = tutorPatch.year.trim().slice(0, 40);
-  }
-  if (typeof tutorPatch.batch === 'string') {
-    cleanTutorPatch.batch = tutorPatch.batch.trim().slice(0, 30);
-  }
-  if (typeof tutorPatch.course === 'string' && tutorPatch.course.trim()) {
-    cleanTutorPatch.course = tutorPatch.course.trim().slice(0, 60);
-  }
-  if (Array.isArray(tutorPatch.subjects)) {
-    cleanTutorPatch.subjects = tutorPatch.subjects.slice(0, 12);
-  }
-  if (typeof tutorPatch.experience === 'string') {
-    cleanTutorPatch.experience = tutorPatch.experience.trim().slice(0, 600);
-  }
-  if (Array.isArray(tutorPatch.preferredAreas)) {
-    cleanTutorPatch.preferredAreas = tutorPatch.preferredAreas.slice(0, 10);
-  }
-  if (typeof tutorPatch.expectedSalary === 'number' && Number.isFinite(tutorPatch.expectedSalary)) {
-    cleanTutorPatch.expectedSalary = Math.max(0, Math.min(100000, Math.round(tutorPatch.expectedSalary)));
-  }
-  if (tutorPatch.gender === 'male' || tutorPatch.gender === 'female') {
-    cleanTutorPatch.gender = tutorPatch.gender;
-  }
-  if (typeof tutorPatch.bio === 'string') {
-    cleanTutorPatch.bio = tutorPatch.bio.trim().slice(0, 800);
-  }
-  if (tutorPatch.verificationStatus) {
-    cleanTutorPatch.verificationStatus = tutorPatch.verificationStatus;
-    cleanTutorPatch.verified = tutorPatch.verificationStatus === 'approved';
-  } else if (typeof tutorPatch.verified === 'boolean') {
-    cleanTutorPatch.verified = tutorPatch.verified;
-  }
-  if (typeof tutorPatch.cooldownUntilMs === 'number' && Number.isFinite(tutorPatch.cooldownUntilMs)) {
-    cleanTutorPatch.cooldownUntilMs = Math.max(0, Math.round(tutorPatch.cooldownUntilMs));
-  }
-  if (typeof tutorPatch.activeApplicationId === 'string') {
-    cleanTutorPatch.activeApplicationId = tutorPatch.activeApplicationId.slice(0, 128);
-  }
-
   try {
     const batch = writeBatch(db);
-    batch.update(doc(db, 'tutors', tutorId), cleanTutorPatch);
-    if (docPatch && (docPatch.phone || docPatch.birthYear)) {
-      const existing = docPatch.existingDoc;
-      const phone = normalizeBdPhone(docPatch.phone ?? existing?.phone ?? '').slice(0, 32);
-      const birthYear = Math.max(
-        1980,
-        Math.min(2012, Math.round(docPatch.birthYear ?? existing?.birthYear ?? 2002))
-      );
-      if (phone.length >= 6) {
-        batch.set(doc(db, 'tutor_documents', tutorId), {
-          uid: tutorId,
-          phone,
-          birthYear,
-          studentIdImage: (existing?.studentIdImage ?? '').slice(0, 350000),
-          nidImage: (existing?.nidImage ?? '').slice(0, 350000),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
+    batch.delete(doc(db, 'tutors', tutorId));
+    batch.delete(doc(db, 'tutor_documents', tutorId));
     await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `tutors/${tutorId}`);
-  }
-}
-
-export async function adminUpdateTuition(
-  tuitionId: string,
-  guardianPhoneKey: string,
-  data: Partial<TuitionPostInput> & {
-    status?: TuitionStatus;
-    acceptedTutorId?: string;
-    contactConfirmed?: boolean;
-    contactWindowUntilMs?: number;
-  }
-): Promise<void> {
-  const { publicExtras, privateExtras } = buildOptionalTuitionFields(data);
-  const publicPatch: Record<string, unknown> = {
-    ...publicExtras,
-    updatedAt: serverTimestamp(),
-  };
-  if (typeof data.title === 'string' && data.title.trim().length >= 3) {
-    publicPatch.title = data.title.trim().slice(0, 140);
-  }
-  if (typeof data.tuitionCode === 'string' && isValidTuitionCode(data.tuitionCode)) {
-    publicPatch.tuitionCode = data.tuitionCode.trim().toUpperCase();
-  }
-  if (typeof data.studentClass === 'string' && data.studentClass.trim()) {
-    publicPatch.studentClass = data.studentClass.trim().slice(0, 60);
-  }
-  if (typeof data.curriculum === 'string' && data.curriculum.trim()) {
-    publicPatch.curriculum = data.curriculum.trim().slice(0, 60);
-  }
-  if (Array.isArray(data.subjects) && data.subjects.length >= 1) {
-    publicPatch.subjects = data.subjects.slice(0, 12);
-  }
-  if (typeof data.area === 'string' && data.area.trim()) {
-    publicPatch.area = data.area.trim().slice(0, 80);
-  }
-  if (typeof data.addressHint === 'string') {
-    publicPatch.addressHint = data.addressHint.trim().slice(0, 160);
-  }
-  if (typeof data.daysPerWeek === 'number' && Number.isFinite(data.daysPerWeek)) {
-    publicPatch.daysPerWeek = Math.max(1, Math.min(7, Math.round(data.daysPerWeek)));
-  }
-  if (typeof data.duration === 'string' && data.duration.trim()) {
-    publicPatch.duration = data.duration.trim().slice(0, 40);
-  }
-  if (typeof data.salary === 'number' && Number.isFinite(data.salary)) {
-    publicPatch.salary = Math.max(500, Math.min(200000, Math.round(data.salary)));
-  }
-  if (data.genderPreference) {
-    publicPatch.genderPreference = data.genderPreference;
-  }
-  if (typeof data.notes === 'string') {
-    publicPatch.notes = data.notes.trim().slice(0, 600);
-  }
-  if (data.status === 'open' || data.status === 'matched' || data.status === 'closed') {
-    publicPatch.status = data.status;
-  }
-  if (typeof data.acceptedTutorId === 'string') {
-    publicPatch.acceptedTutorId = data.acceptedTutorId.slice(0, 128);
-  }
-  if (typeof data.contactConfirmed === 'boolean') {
-    publicPatch.contactConfirmed = data.contactConfirmed;
-  }
-  if (typeof data.contactWindowUntilMs === 'number' && Number.isFinite(data.contactWindowUntilMs)) {
-    publicPatch.contactWindowUntilMs = Math.max(0, Math.round(data.contactWindowUntilMs));
-  }
-
-  const privatePatch: Record<string, unknown> = {
-    ...publicPatch,
-    ...privateExtras,
-  };
-  if (typeof data.guardianPhone === 'string' && data.guardianPhone.trim().length >= 6) {
-    privatePatch.guardianPhone = normalizeBdPhone(data.guardianPhone).slice(0, 32);
-  }
-  if (typeof data.fullAddress === 'string') {
-    privatePatch.fullAddress = data.fullAddress.trim().slice(0, 240);
-  }
-
-  try {
-    const ops: Array<(batch: WriteBatch) => void> = [
-      (batch) => batch.update(doc(db, 'tuitions', tuitionId), publicPatch),
-    ];
-    const privateRef = doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', tuitionId);
-    const privateSnap = await getDoc(privateRef).catch(() => null);
-    if (privateSnap && privateSnap.exists()) {
-      ops.push((batch) => batch.update(privateRef, privatePatch));
-    }
-    await commitBatchOps(ops);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `tuitions/${tuitionId}`);
-  }
-}
-
-export async function adminUpdateApplication(
-  app: TuitionApplication,
-  patch: {
-    status?: ApplicationStatus;
-    message?: string;
-    tutorPhoneShared?: string;
-    guardianPhoneShared?: string;
-    guardianNameShared?: string;
-    guardianAddressShared?: string;
-    contactConfirmed?: boolean;
-    contactWindowUntilMs?: number;
-    syncTuitionAndTutor?: boolean;
-  }
-): Promise<void> {
-  const appPatch: Record<string, unknown> = {
-    updatedAt: serverTimestamp(),
-  };
-  if (patch.status === 'pending' || patch.status === 'accepted' || patch.status === 'declined') {
-    appPatch.status = patch.status;
-  }
-  if (typeof patch.message === 'string') {
-    appPatch.message = patch.message.trim().slice(0, 500);
-  }
-  if (typeof patch.tutorPhoneShared === 'string') {
-    appPatch.tutorPhoneShared = patch.tutorPhoneShared.trim().slice(0, 32);
-  }
-  if (typeof patch.guardianPhoneShared === 'string') {
-    appPatch.guardianPhoneShared = patch.guardianPhoneShared.trim().slice(0, 32);
-  }
-  if (typeof patch.guardianNameShared === 'string') {
-    appPatch.guardianNameShared = patch.guardianNameShared.trim().slice(0, 100);
-  }
-  if (typeof patch.guardianAddressShared === 'string') {
-    appPatch.guardianAddressShared = patch.guardianAddressShared.trim().slice(0, 240);
-  }
-  if (typeof patch.contactConfirmed === 'boolean') {
-    appPatch.contactConfirmed = patch.contactConfirmed;
-  }
-  if (typeof patch.contactWindowUntilMs === 'number' && Number.isFinite(patch.contactWindowUntilMs)) {
-    appPatch.contactWindowUntilMs = Math.max(0, Math.round(patch.contactWindowUntilMs));
-  }
-
-  try {
-    const ops: Array<(batch: WriteBatch) => void> = [];
-    const masterRef = doc(db, 'applications', app.id);
-    const tutorRef = doc(db, 'tutor_applications', app.tutorId, 'items', app.id);
-    const guardianRef = doc(db, 'guardian_applications', app.guardianPhoneKey, 'items', app.id);
-
-    const [tSnap, gSnap] = await Promise.all([
-      getDoc(tutorRef).catch(() => null),
-      getDoc(guardianRef).catch(() => null),
-    ]);
-
-    ops.push((b) => b.update(masterRef, appPatch));
-    if (tSnap?.exists()) ops.push((b) => b.update(tutorRef, appPatch));
-    if (gSnap?.exists()) ops.push((b) => b.update(guardianRef, appPatch));
-
-    if (patch.syncTuitionAndTutor && patch.status) {
-      const tuitionRef = doc(db, 'tuitions', app.tuitionId);
-      const gTuitionRef = doc(db, 'guardian_tuitions', app.guardianPhoneKey, 'posts', app.tuitionId);
-      const [pubTSnap, privTSnap] = await Promise.all([
-        getDoc(tuitionRef).catch(() => null),
-        getDoc(gTuitionRef).catch(() => null),
-      ]);
-      const tuitionPatch: Record<string, unknown> = {
-        updatedAt: serverTimestamp(),
-      };
-      if (patch.status === 'accepted') {
-        tuitionPatch.status = 'matched';
-        tuitionPatch.acceptedTutorId = app.tutorId;
-        if (typeof patch.contactConfirmed === 'boolean') {
-          tuitionPatch.contactConfirmed = patch.contactConfirmed;
-        }
-        if (typeof patch.contactWindowUntilMs === 'number') {
-          tuitionPatch.contactWindowUntilMs = Math.max(0, Math.round(patch.contactWindowUntilMs));
-        }
-      } else if (patch.status === 'declined' || patch.status === 'pending') {
-        if (pubTSnap?.exists() && (pubTSnap.data() as TuitionPost).acceptedTutorId === app.tutorId) {
-          tuitionPatch.status = 'open';
-          tuitionPatch.acceptedTutorId = '';
-          tuitionPatch.contactConfirmed = false;
-          tuitionPatch.contactWindowUntilMs = 0;
-        }
-      }
-      if (Object.keys(tuitionPatch).length > 1) {
-        if (pubTSnap?.exists()) ops.push((b) => b.update(tuitionRef, tuitionPatch));
-        if (privTSnap?.exists()) ops.push((b) => b.update(gTuitionRef, tuitionPatch));
-      }
-      if (patch.status === 'declined') {
-        const tutorProfRef = doc(db, 'tutors', app.tutorId);
-        const tutorProfSnap = await getDoc(tutorProfRef).catch(() => null);
-        if (tutorProfSnap?.exists()) {
-          ops.push((b) =>
-            b.update(tutorProfRef, {
-              cooldownUntilMs: 0,
-              activeApplicationId: '',
-              updatedAt: serverTimestamp(),
-            })
-          );
-        }
-      }
-    }
-
-    await commitBatchOps(ops);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `applications/${app.id}`);
-  }
-}
-
-export async function deleteApplicationAdmin(app: TuitionApplication): Promise<void> {
-  try {
-    const ops: Array<(batch: WriteBatch) => void> = [
-      (b) => b.delete(doc(db, 'applications', app.id)),
-      (b) => b.delete(doc(db, 'tutor_applications', app.tutorId, 'items', app.id)),
-      (b) => b.delete(doc(db, 'guardian_applications', app.guardianPhoneKey, 'items', app.id)),
-    ];
-    await commitBatchOps(ops);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `applications/${app.id}`);
-  }
-}
-
-export async function deleteTuitionCompletelyAdmin(
-  tuitionId: string,
-  guardianPhoneKey?: string
-): Promise<void> {
-  try {
-    const ops: Array<(batch: WriteBatch) => void> = [
-      (b) => b.delete(doc(db, 'tuitions', tuitionId)),
-    ];
-    if (guardianPhoneKey) {
-      ops.push((b) => b.delete(doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', tuitionId)));
-      // Delete notifications linked to this tuition
-      const notifSnap = await getDocs(
-        query(collection(db, 'guardian_notifications', guardianPhoneKey, 'items'), limit(100))
-      ).catch(() => null);
-      if (notifSnap) {
-        for (const n of notifSnap.docs) {
-          if ((n.data() as GuardianNotification).tuitionId === tuitionId) {
-            ops.push((b) => b.delete(n.ref));
-          }
-        }
-      }
-    }
-    // Cascade delete all applications linked to this tuition
-    const appsSnap = await getDocs(
-      query(collection(db, 'applications'), where('tuitionId', '==', tuitionId), limit(100))
-    ).catch(() => null);
-    if (appsSnap) {
-      for (const d of appsSnap.docs) {
-        const app = d.data() as TuitionApplication;
-        ops.push((b) => b.delete(d.ref));
-        ops.push((b) => b.delete(doc(db, 'tutor_applications', app.tutorId, 'items', app.id)));
-        ops.push((b) =>
-          b.delete(doc(db, 'guardian_applications', app.guardianPhoneKey, 'items', app.id))
-        );
-      }
-    }
-    await commitBatchOps(ops);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `tuitions/${tuitionId}`);
-  }
-}
-
-export async function deleteTutorCompletelyAdmin(tutorId: string): Promise<void> {
-  try {
-    const ops: Array<(batch: WriteBatch) => void> = [
-      (b) => b.delete(doc(db, 'tutors', tutorId)),
-      (b) => b.delete(doc(db, 'tutor_documents', tutorId)),
-    ];
-
-    // Delete matching tutor_auth record
-    const authSnap = await getDocs(
-      query(collection(db, 'tutor_auth'), where('tutorId', '==', tutorId), limit(20))
-    ).catch(() => null);
-    if (authSnap) {
-      for (const d of authSnap.docs) {
-        ops.push((b) => b.delete(d.ref));
-      }
-    }
-
-    // Delete all applications by this tutor across master, tutor, and guardian collections
-    const appsSnap = await getDocs(
-      query(collection(db, 'applications'), where('tutorId', '==', tutorId), limit(100))
-    ).catch(() => null);
-    const seenAppIds = new Set<string>();
-    if (appsSnap) {
-      for (const d of appsSnap.docs) {
-        const app = d.data() as TuitionApplication;
-        seenAppIds.add(app.id);
-        ops.push((b) => b.delete(d.ref));
-        ops.push((b) => b.delete(doc(db, 'tutor_applications', tutorId, 'items', app.id)));
-        ops.push((b) =>
-          b.delete(doc(db, 'guardian_applications', app.guardianPhoneKey, 'items', app.id))
-        );
-      }
-    }
-
-    const tutorAppsSnap = await getDocs(
-      query(collection(db, 'tutor_applications', tutorId, 'items'), limit(100))
-    ).catch(() => null);
-    if (tutorAppsSnap) {
-      for (const d of tutorAppsSnap.docs) {
-        if (!seenAppIds.has(d.id)) {
-          ops.push((b) => b.delete(d.ref));
-        }
-      }
-    }
-
-    // Reset any tuitions that were matched to this deleted tutor
-    const matchedTuitionsSnap = await getDocs(
-      query(collection(db, 'tuitions'), where('acceptedTutorId', '==', tutorId), limit(40))
-    ).catch(() => null);
-    if (matchedTuitionsSnap) {
-      for (const d of matchedTuitionsSnap.docs) {
-        const job = d.data() as TuitionPost;
-        const resetPatch = {
-          status: 'open' as const,
-          acceptedTutorId: '',
-          contactConfirmed: false,
-          contactWindowUntilMs: 0,
-          updatedAt: serverTimestamp(),
-        };
-        ops.push((b) => b.update(d.ref, resetPatch));
-        const privRef = doc(db, 'guardian_tuitions', job.guardianPhoneKey, 'posts', job.id);
-        const privSnap = await getDoc(privRef).catch(() => null);
-        if (privSnap?.exists()) {
-          ops.push((b) => b.update(privRef, resetPatch));
-        }
-      }
-    }
-
-    await commitBatchOps(ops);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `tutors/${tutorId}`);
   }
 }
 
-export async function wipeAllDataAdmin(): Promise<{ deletedDocs: number }> {
-  const ops: Array<(batch: WriteBatch) => void> = [];
-  const guardianKeys = new Set<string>();
-  const tutorIds = new Set<string>();
-
+export async function updateTutorAdmin(
+  tutorId: string,
+  patch: {
+    name: string;
+    year: string;
+    batch: string;
+    course: string;
+    gender: Gender;
+    subjects: string[];
+    preferredAreas: string[];
+    expectedSalary: number;
+    experience: string;
+    bio: string;
+    verificationStatus: VerificationStatus;
+  }
+): Promise<void> {
   try {
-    const [tutorsSnap, docsSnap, tutorAuthSnap, guardianAuthSnap, tuitionsSnap, appsSnap] =
-      await Promise.all([
-        getDocs(query(collection(db, 'tutors'), limit(500))),
-        getDocs(query(collection(db, 'tutor_documents'), limit(500))),
-        getDocs(query(collection(db, 'tutor_auth'), limit(500))).catch(() => null),
-        getDocs(query(collection(db, 'guardian_auth'), limit(500))).catch(() => null),
-        getDocs(query(collection(db, 'tuitions'), limit(500))),
-        getDocs(query(collection(db, 'applications'), limit(500))),
-      ]);
-
-    for (const d of tutorsSnap.docs) {
-      tutorIds.add(d.id);
-      ops.push((b) => b.delete(d.ref));
-    }
-    for (const d of docsSnap.docs) {
-      tutorIds.add(d.id);
-      ops.push((b) => b.delete(d.ref));
-    }
-    if (tutorAuthSnap) {
-      for (const d of tutorAuthSnap.docs) {
-        const rec = d.data() as TutorAuthRecord;
-        if (rec.tutorId) tutorIds.add(rec.tutorId);
-        ops.push((b) => b.delete(d.ref));
-      }
-    }
-    if (guardianAuthSnap) {
-      for (const d of guardianAuthSnap.docs) {
-        guardianKeys.add(d.id);
-        ops.push((b) => b.delete(d.ref));
-      }
-    }
-    for (const d of tuitionsSnap.docs) {
-      const job = d.data() as TuitionPost;
-      if (job.guardianPhoneKey) {
-        guardianKeys.add(job.guardianPhoneKey);
-        ops.push((b) => b.delete(doc(db, 'guardian_tuitions', job.guardianPhoneKey, 'posts', d.id)));
-      }
-      ops.push((b) => b.delete(d.ref));
-    }
-    for (const d of appsSnap.docs) {
-      const app = d.data() as TuitionApplication;
-      if (app.guardianPhoneKey) {
-        guardianKeys.add(app.guardianPhoneKey);
-        ops.push((b) => b.delete(doc(db, 'guardian_applications', app.guardianPhoneKey, 'items', d.id)));
-      }
-      if (app.tutorId) {
-        tutorIds.add(app.tutorId);
-        ops.push((b) => b.delete(doc(db, 'tutor_applications', app.tutorId, 'items', d.id)));
-      }
-      ops.push((b) => b.delete(d.ref));
-    }
-
-    // Delete any remaining guardian_notifications and guardian_tuitions/applications under known keys
-    for (const gKey of guardianKeys) {
-      const [gNotifs, gPosts, gApps] = await Promise.all([
-        getDocs(query(collection(db, 'guardian_notifications', gKey, 'items'), limit(200))).catch(
-          () => null
-        ),
-        getDocs(query(collection(db, 'guardian_tuitions', gKey, 'posts'), limit(200))).catch(
-          () => null
-        ),
-        getDocs(query(collection(db, 'guardian_applications', gKey, 'items'), limit(200))).catch(
-          () => null
-        ),
-      ]);
-      for (const s of [gNotifs, gPosts, gApps]) {
-        if (!s) continue;
-        for (const d of s.docs) {
-          ops.push((b) => b.delete(d.ref));
-        }
-      }
-    }
-
-    // Delete any remaining tutor_applications under known tutorIds
-    for (const tid of tutorIds) {
-      const tApps = await getDocs(
-        query(collection(db, 'tutor_applications', tid, 'items'), limit(200))
-      ).catch(() => null);
-      if (tApps) {
-        for (const d of tApps.docs) {
-          ops.push((b) => b.delete(d.ref));
-        }
-      }
-    }
-
-    await commitBatchOps(ops);
-    return { deletedDocs: ops.length };
+    await updateDoc(doc(db, 'tutors', tutorId), {
+      name: patch.name.trim().slice(0, 100),
+      year: patch.year.trim().slice(0, 40),
+      batch: patch.batch.trim().slice(0, 30),
+      course: patch.course.trim().slice(0, 60),
+      gender: patch.gender,
+      subjects: patch.subjects.slice(0, 12),
+      preferredAreas: patch.preferredAreas.slice(0, 10),
+      expectedSalary: Math.max(0, Math.min(100000, Math.round(patch.expectedSalary || 0))),
+      experience: patch.experience.trim().slice(0, 600),
+      bio: patch.bio.trim().slice(0, 800),
+      verificationStatus: patch.verificationStatus,
+      verified: patch.verificationStatus === 'approved',
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, 'wipe_all');
+    handleFirestoreError(error, OperationType.UPDATE, `tutors/${tutorId}`);
   }
 }
 
-export async function fetchSiteCatalog(): Promise<SiteCatalog> {
+export async function updateApplicationAdmin(
+  application: TuitionApplication,
+  patch: {
+    status: ApplicationStatus;
+    message: string;
+    tutorPhoneShared: string;
+    guardianPhoneShared: string;
+    guardianAddressShared: string;
+    contactConfirmed: boolean;
+  }
+): Promise<void> {
+  const safeTutorPhone = patch.tutorPhoneShared.trim()
+    ? normalizeBdPhone(patch.tutorPhoneShared).slice(0, 32)
+    : '';
+  const safeGuardianPhone = patch.guardianPhoneShared.trim()
+    ? normalizeBdPhone(patch.guardianPhoneShared).slice(0, 32)
+    : '';
+  const updatePayload = {
+    status: patch.status,
+    message: patch.message.trim().slice(0, 500),
+    tutorPhoneShared: safeTutorPhone,
+    guardianPhoneShared: safeGuardianPhone,
+    guardianAddressShared: patch.guardianAddressShared.trim().slice(0, 240),
+    contactConfirmed: Boolean(patch.contactConfirmed),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'applications', application.id), updatePayload);
+    batch.update(doc(db, 'tutor_applications', application.tutorId, 'items', application.id), updatePayload);
+    batch.update(
+      doc(db, 'guardian_applications', application.guardianPhoneKey, 'items', application.id),
+      updatePayload
+    );
+
+    if (patch.status === 'declined') {
+      batch.update(doc(db, 'tutors', application.tutorId), {
+        cooldownUntilMs: 0,
+        activeApplicationId: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `applications/${application.id}`);
+  }
+}
+
+export async function deleteApplicationAdmin(application: TuitionApplication): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'applications', application.id));
+    batch.delete(doc(db, 'tutor_applications', application.tutorId, 'items', application.id));
+    batch.delete(
+      doc(db, 'guardian_applications', application.guardianPhoneKey, 'items', application.id)
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `applications/${application.id}`);
+  }
+}
+
+export async function fetchSiteCatalogWithMeta(): Promise<{ catalog: SiteCatalog; exists: boolean }> {
   try {
     const snap = await getDoc(doc(db, 'site_config', 'catalog'));
     if (!snap.exists()) {
       return {
+        exists: false,
+        catalog: {
+          sessions: [...DEFAULT_SITE_CATALOG.sessions],
+          areas: [...DEFAULT_SITE_CATALOG.areas],
+          subjects: [...DEFAULT_SITE_CATALOG.subjects],
+          studentClasses: [...DEFAULT_SITE_CATALOG.studentClasses],
+          curriculums: [...DEFAULT_SITE_CATALOG.curriculums],
+        },
+      };
+    }
+    const raw = snap.data() as Partial<SiteCatalog>;
+    return {
+      exists: true,
+      catalog: {
+        sessions: cleanCatalogList(raw.sessions, DEFAULT_SITE_CATALOG.sessions),
+        areas: cleanCatalogList(raw.areas, DEFAULT_SITE_CATALOG.areas),
+        subjects: cleanCatalogList(raw.subjects, DEFAULT_SITE_CATALOG.subjects),
+        studentClasses: cleanCatalogList(raw.studentClasses, DEFAULT_SITE_CATALOG.studentClasses),
+        curriculums: cleanCatalogList(raw.curriculums, DEFAULT_SITE_CATALOG.curriculums),
+      },
+    };
+  } catch (error) {
+    console.warn('Site catalog fetch failed, using defaults:', error);
+    return {
+      exists: false,
+      catalog: {
         sessions: [...DEFAULT_SITE_CATALOG.sessions],
         areas: [...DEFAULT_SITE_CATALOG.areas],
         subjects: [...DEFAULT_SITE_CATALOG.subjects],
         studentClasses: [...DEFAULT_SITE_CATALOG.studentClasses],
         curriculums: [...DEFAULT_SITE_CATALOG.curriculums],
-      };
-    }
-    const raw = snap.data() as Partial<SiteCatalog>;
-    return {
-      sessions: cleanCatalogList(raw.sessions, DEFAULT_SITE_CATALOG.sessions),
-      areas: cleanCatalogList(raw.areas, DEFAULT_SITE_CATALOG.areas),
-      subjects: cleanCatalogList(raw.subjects, DEFAULT_SITE_CATALOG.subjects),
-      studentClasses: cleanCatalogList(raw.studentClasses, DEFAULT_SITE_CATALOG.studentClasses),
-      curriculums: cleanCatalogList(raw.curriculums, DEFAULT_SITE_CATALOG.curriculums),
-    };
-  } catch (error) {
-    console.warn('Site catalog fetch failed, using defaults:', error);
-    return {
-      sessions: [...DEFAULT_SITE_CATALOG.sessions],
-      areas: [...DEFAULT_SITE_CATALOG.areas],
-      subjects: [...DEFAULT_SITE_CATALOG.subjects],
-      studentClasses: [...DEFAULT_SITE_CATALOG.studentClasses],
-      curriculums: [...DEFAULT_SITE_CATALOG.curriculums],
+      },
     };
   }
+}
+
+export async function fetchSiteCatalog(): Promise<SiteCatalog> {
+  const { catalog } = await fetchSiteCatalogWithMeta();
+  return catalog;
 }
 
 export async function saveSiteCatalog(catalog: SiteCatalog): Promise<SiteCatalog> {
@@ -1857,6 +1407,63 @@ export async function saveSiteCatalog(catalog: SiteCatalog): Promise<SiteCatalog
     return sanitized;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'site_config/catalog');
+  }
+}
+
+export async function fetchSiteContentWithMeta(): Promise<{ content: SiteContent | null; exists: boolean }> {
+  try {
+    const snap = await getDoc(doc(db, 'site_config', 'content'));
+    if (!snap.exists()) {
+      return { content: null, exists: false };
+    }
+    return { content: sanitizeSiteContent(snap.data()), exists: true };
+  } catch (error) {
+    console.warn('Site content fetch failed, using fallback copy:', error);
+    return { content: null, exists: false };
+  }
+}
+
+export async function saveSiteContent(content: SiteContent): Promise<SiteContent> {
+  const sanitized = sanitizeSiteContent(content);
+  try {
+    await setDoc(doc(db, 'site_config', 'content'), {
+      bn: sanitized.bn,
+      en: sanitized.en,
+      updatedAt: serverTimestamp(),
+    });
+    return sanitized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'site_config/content');
+  }
+}
+
+export async function pushAllConfigToFirebase(
+  catalog: SiteCatalog,
+  content: SiteContent
+): Promise<{ catalog: SiteCatalog; content: SiteContent }> {
+  const safeCatalog: SiteCatalog = {
+    sessions: cleanCatalogList(catalog.sessions, DEFAULT_SITE_CATALOG.sessions),
+    areas: cleanCatalogList(catalog.areas, DEFAULT_SITE_CATALOG.areas),
+    subjects: cleanCatalogList(catalog.subjects, DEFAULT_SITE_CATALOG.subjects),
+    studentClasses: cleanCatalogList(catalog.studentClasses, DEFAULT_SITE_CATALOG.studentClasses),
+    curriculums: cleanCatalogList(catalog.curriculums, DEFAULT_SITE_CATALOG.curriculums),
+  };
+  const safeContent = sanitizeSiteContent(content);
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'site_config', 'catalog'), {
+      ...safeCatalog,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'site_config', 'content'), {
+      bn: safeContent.bn,
+      en: safeContent.en,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { catalog: safeCatalog, content: safeContent };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'site_config/batch');
   }
 }
 

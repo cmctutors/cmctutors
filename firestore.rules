@@ -352,6 +352,14 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSiteContent(data) {
+      return data.keys().hasAll(['bn', 'en', 'updatedAt'])
+        && data.keys().hasOnly(['bn', 'en', 'updatedAt'])
+        && data.bn is map
+        && data.en is map
+        && data.updatedAt is timestamp;
+    }
+
     // ---- Admins Registry ----
     match /admins/{adminId} {
       allow get: if isVerified() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
@@ -359,20 +367,21 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin() && isValidId(adminId);
     }
 
-    // ---- Dynamic Site Catalog (Sessions, Areas, Subjects, Classes, Curriculums) ----
+    // ---- Dynamic Site Config (Catalog options & Bilingual UI Copy) ----
     match /site_config/{configId} {
       allow get: if isValidId(configId);
       allow list: if isAdmin();
-      allow create, update: if isAdmin() && configId == 'catalog'
-        && isValidSiteCatalog(incoming())
-        && incoming().updatedAt == request.time;
+      allow create, update: if isAdmin() && (
+        (configId == 'catalog' && isValidSiteCatalog(incoming()) && incoming().updatedAt == request.time) ||
+        (configId == 'content' && isValidSiteContent(incoming()) && incoming().updatedAt == request.time)
+      );
       allow delete: if isAdmin() && isValidId(configId);
     }
 
     // ---- Tutor Mobile+PIN Auth (Hashed PBKDF2, Non-enumerable) ----
     match /tutor_auth/{phoneKey} {
       allow get: if isTutorPhoneKey(phoneKey);
-      allow list: if isAdmin();
+      allow list: if false;
       allow create: if isTutorPhoneKey(phoneKey)
         && isValidTutorAuth(incoming())
         && incoming().phoneKey == phoneKey
@@ -399,7 +408,7 @@ service cloud.firestore {
     // ---- Guardian Mobile+PIN Auth (Hashed PBKDF2, Non-enumerable) ----
     match /guardian_auth/{phoneKey} {
       allow get: if isGuardianPhoneKey(phoneKey);
-      allow list: if isAdmin();
+      allow list: if false;
       allow create: if isGuardianPhoneKey(phoneKey)
         && isValidGuardianAuth(incoming())
         && incoming().phoneKey == phoneKey
@@ -509,24 +518,23 @@ service cloud.firestore {
         && incoming().acceptedTutorId == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isGuardianPhoneKey(phoneKey) && isValidId(tuitionId)
-        && isValidGuardianTuition(incoming()) && (
-          isAdmin() || (
-            incoming().id == existing().id
-            && incoming().guardianPhoneKey == existing().guardianPhoneKey
-            && incoming().createdAt == existing().createdAt
-            && incoming().updatedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'studentClass', 'curriculum', 'subjects', 'area', 'addressHint',
-              'daysPerWeek', 'duration', 'salary', 'genderPreference', 'notes',
-              'guardianPhone', 'guardianName', 'studentName', 'fullAddress',
-              'studentGender', 'studentSchool', 'preferredTime', 'salaryNegotiable',
-              'startDate', 'numberOfStudents', 'locationNearestArea',
-              'locationLat', 'locationLng', 'locationAccuracy', 'locationCapturedAtMs',
-              'status', 'acceptedTutorId', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
-            ])
-          )
-        );
+      allow update: if isGuardianPhoneKey(phoneKey) && isValidId(tuitionId) && isValidGuardianTuition(incoming()) && (
+        isAdmin() || (
+          incoming().id == existing().id
+          && incoming().guardianPhoneKey == existing().guardianPhoneKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'studentClass', 'curriculum', 'subjects', 'area', 'addressHint',
+            'daysPerWeek', 'duration', 'salary', 'genderPreference', 'notes',
+            'guardianPhone', 'guardianName', 'studentName', 'fullAddress',
+            'studentGender', 'studentSchool', 'preferredTime', 'salaryNegotiable',
+            'startDate', 'numberOfStudents', 'locationNearestArea',
+            'locationLat', 'locationLng', 'locationAccuracy', 'locationCapturedAtMs',
+            'status', 'acceptedTutorId', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
+          ])
+        )
+      );
       allow delete: if isGuardianPhoneKey(phoneKey) && isValidId(tuitionId);
     }
 
@@ -544,31 +552,30 @@ service cloud.firestore {
         && incoming().guardianAddressShared == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isGuardianPhoneKey(phoneKey) && isValidId(applicationId)
-        && isValidApplication(incoming()) && (
-          isAdmin() || (
-            incoming().id == existing().id
-            && incoming().tuitionId == existing().tuitionId
-            && incoming().guardianPhoneKey == existing().guardianPhoneKey
-            && incoming().tutorId == existing().tutorId
-            && incoming().createdAt == existing().createdAt
-            && incoming().updatedAt == request.time
-            && (
+      allow update: if isGuardianPhoneKey(phoneKey) && isValidId(applicationId) && isValidApplication(incoming()) && (
+        isAdmin() || (
+          incoming().id == existing().id
+          && incoming().tuitionId == existing().tuitionId
+          && incoming().guardianPhoneKey == existing().guardianPhoneKey
+          && incoming().tutorId == existing().tutorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
               (existing().status == 'pending'
-                && incoming().status in ['accepted', 'declined']
-                && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'status', 'tutorPhoneShared', 'guardianPhoneShared', 'guardianAddressShared',
-                  'guardianNameShared', 'guardianLatShared', 'guardianLngShared',
-                  'acceptedAtMs', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
-                ])) ||
-              (existing().status == 'accepted'
-                && incoming().status == 'accepted'
-                && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'tutorPhoneShared', 'contactConfirmed', 'updatedAt'
-                ]))
-            )
+              && incoming().status in ['accepted', 'declined']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'tutorPhoneShared', 'guardianPhoneShared', 'guardianAddressShared',
+                'guardianNameShared', 'guardianLatShared', 'guardianLngShared',
+                'acceptedAtMs', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
+              ])) ||
+            (existing().status == 'accepted'
+              && incoming().status == 'accepted'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'tutorPhoneShared', 'contactConfirmed', 'updatedAt'
+              ]))
           )
-        );
+        )
+      );
       allow delete: if isAdmin() && isGuardianPhoneKey(phoneKey) && isValidId(applicationId);
     }
 
@@ -605,31 +612,30 @@ service cloud.firestore {
         && incoming().guardianAddressShared == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(tutorId) && isValidId(applicationId)
-        && isValidApplication(incoming()) && (
-          isAdmin() || (
-            incoming().id == existing().id
-            && incoming().tuitionId == existing().tuitionId
-            && incoming().guardianPhoneKey == existing().guardianPhoneKey
-            && incoming().tutorId == existing().tutorId
-            && incoming().createdAt == existing().createdAt
-            && incoming().updatedAt == request.time
-            && (
-              (existing().status == 'pending'
-                && incoming().status in ['accepted', 'declined']
-                && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'status', 'tutorPhoneShared', 'guardianPhoneShared', 'guardianAddressShared',
-                  'guardianNameShared', 'guardianLatShared', 'guardianLngShared',
-                  'acceptedAtMs', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
-                ])) ||
-              (existing().status == 'accepted'
-                && incoming().status == 'accepted'
-                && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'tutorPhoneShared', 'contactConfirmed', 'updatedAt'
-                ]))
-            )
+      allow update: if isValidId(tutorId) && isValidId(applicationId) && isValidApplication(incoming()) && (
+        isAdmin() || (
+          incoming().id == existing().id
+          && incoming().tuitionId == existing().tuitionId
+          && incoming().guardianPhoneKey == existing().guardianPhoneKey
+          && incoming().tutorId == existing().tutorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (existing().status == 'pending'
+              && incoming().status in ['accepted', 'declined']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'tutorPhoneShared', 'guardianPhoneShared', 'guardianAddressShared',
+                'guardianNameShared', 'guardianLatShared', 'guardianLngShared',
+                'acceptedAtMs', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
+              ])) ||
+            (existing().status == 'accepted'
+              && incoming().status == 'accepted'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'tutorPhoneShared', 'contactConfirmed', 'updatedAt'
+              ]))
           )
-        );
+        )
+      );
       allow delete: if isAdmin() && isValidId(tutorId) && isValidId(applicationId);
     }
 

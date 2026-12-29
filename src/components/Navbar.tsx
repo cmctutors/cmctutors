@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, LogOut, Search, User, X } from 'lucide-react';
 import { AppView, GuardianSession, Language, TutorSession } from '../types';
-import { getCopy } from '../i18n/translations';
+import { useSiteCopy } from '../i18n/SiteContentContext';
 
 interface NavbarProps {
   view: AppView;
@@ -30,7 +30,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const t = getCopy(lang);
+  const t = useSiteCopy(lang);
   const bn = lang === 'bn';
   const isLoggedIn = Boolean(tutorSession || guardianSession);
   const profileView: AppView = guardianSession ? 'guardian' : 'tutor';
@@ -72,8 +72,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             }`}
           >
             <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{bn ? 'টিউশন' : 'Tuitions'}</span>
-            <span className="hidden sm:inline">{bn ? 'টিউশন দেখুন' : 'View Tuitions'}</span>
+            <span className="sm:hidden">{t.nav.tuitions}</span>
+            <span className="hidden sm:inline">{t.hero.ctaPrimary}</span>
           </button>
         </div>
 
@@ -139,7 +139,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 }`}
               >
                 <User className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">{bn ? 'প্রোফাইল' : 'Profile'}</span>
+                <span className="hidden sm:inline">{t.nav.tutor}</span>
               </button>
 
               <button
@@ -164,7 +164,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               }}
               className="h-8 sm:h-9 px-3 sm:px-4 rounded-xl text-[12px] sm:text-xs font-medium inline-flex items-center justify-center btn-glass-primary whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {bn ? 'লগইন' : 'Login'}
+              {t.nav.signIn}
             </button>
           )}
         </div>

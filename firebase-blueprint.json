@@ -344,6 +344,17 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["sessions", "areas", "subjects", "studentClasses", "curriculums", "updatedAt"]
+    },
+    "SiteContent": {
+      "title": "SiteContent",
+      "description": "Admin-editable bilingual (bn/en) UI copy stored in Firestore so the site loads all text dynamically.",
+      "type": "object",
+      "properties": {
+        "bn": { "type": "object" },
+        "en": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bn", "en", "updatedAt"]
     }
   },
   "firestore": {

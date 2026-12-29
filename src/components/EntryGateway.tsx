@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
 import { ArrowRight, BookOpen, GraduationCap, Users } from 'lucide-react';
 import { Language } from '../types';
-import { getCopy } from '../i18n/translations';
+import { useSiteCopy } from '../i18n/SiteContentContext';
 import { detectMultiClick } from '../utils/rules';
 
 interface EntryGatewayProps {
@@ -19,7 +19,7 @@ export const EntryGateway: React.FC<EntryGatewayProps> = ({
   onBrowseTuitions,
   onTriggerAdmin,
 }) => {
-  const t = getCopy(lang);
+  const t = useSiteCopy(lang);
   const bn = lang === 'bn';
   const clickTimestampsRef = useRef<number[]>([]);
 

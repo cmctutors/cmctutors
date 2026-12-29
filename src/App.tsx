@@ -8,14 +8,15 @@ import {
   User,
 } from 'firebase/auth';
 import {
-  ApplicationStatus,
   AppView,
+  ApplicationStatus,
   Gender,
   GuardianNotification,
   GuardianSession,
   GuardianTuitionRecord,
   Language,
   SiteCatalog,
+  SiteContent,
   TuitionApplication,
   TuitionPost,
   TuitionPostInput,
@@ -29,26 +30,21 @@ import {
 import { DEFAULT_SITE_CATALOG } from './data/seed';
 import { auth, googleProvider } from './lib/firebase';
 import {
-  adminUpdateApplication,
-  adminUpdateTuition,
-  adminUpdateTutor,
   checkEmailMatchesAccount,
   confirmApplicationContact,
   createTuitionPost,
   deleteApplicationAdmin,
-  deleteTuitionCompletelyAdmin,
   deleteTuitionPost,
-  deleteTutorCompletelyAdmin,
+  deleteTutorAdmin,
   fetchAllApplicationsAdmin,
-  fetchAllGuardianTuitionsMapAdmin,
-  fetchAllTutorDocsAdmin,
   fetchAllTuitionsAdmin,
   fetchAllTutorsAdmin,
   fetchGuardianApplicationsByPhoneKey,
   fetchGuardianTuitionsByPhoneKey,
   fetchOpenTuitions,
   fetchOwnTutorProfile,
-  fetchSiteCatalog,
+  fetchSiteCatalogWithMeta,
+  fetchSiteContentWithMeta,
   fetchTuitionByCode,
   fetchTuitionById,
   fetchTutorApplications,
@@ -56,20 +52,23 @@ import {
   loginGuardianWithPhonePin,
   loginTutorWithPhonePin,
   markGuardianNotificationsRead,
+  pushAllConfigToFirebase,
   registerGuardianWithPhonePin,
   registerTutorWithPhonePin,
   resetPinWithVerifiedPhone,
   respondToApplication,
   saveSiteCatalog,
+  saveSiteContent,
   saveTutorProfileAndDocs,
   shareTutorPhoneOnAcceptedApp,
   submitTuitionApplication,
   subscribeGuardianNotifications,
+  updateApplicationAdmin,
   updateTuitionPost,
   updateTuitionStatus,
+  updateTutorAdmin,
   updateTutorCooldown,
   updateTutorVerificationAdmin,
-  wipeAllDataAdmin,
 } from './lib/firestoreService';
 import {
   computeCooldownState,
@@ -90,6 +89,7 @@ import { TuitionBoard } from './components/TuitionBoard';
 import { GuardianDashboard } from './components/GuardianDashboard';
 import { TutorDashboard } from './components/TutorDashboard';
 import { AdminPanel } from './components/AdminPanel';
+import { SiteContentProvider } from './i18n/SiteContentContext';
 
 function MainApp() {
   const [view, setView] = useState<AppView>(() => {
@@ -173,6 +173,10 @@ function MainApp() {
     studentClasses: [...DEFAULT_SITE_CATALOG.studentClasses],
     curriculums: [...DEFAULT_SITE_CATALOG.curriculums],
   }));
+  const [siteContent, setSiteContent] = useState<SiteContent | null>(null);
+  const [contentLoaded, setContentLoaded] = useState(false);
+  const [hasRemoteContent, setHasRemoteContent] = useState(false);
+  const [hasRemoteCatalog, setHasRemoteCatalog] = useState(false);
 
   // Tutor state (scoped to logged-in tutor only)
   const [ownTutorProfile, setOwnTutorProfile] = useState<TutorProfile | null>(null);
@@ -187,9 +191,7 @@ function MainApp() {
 
   // Admin state
   const [adminTutors, setAdminTutors] = useState<TutorProfile[]>([]);
-  const [adminTutorDocsMap, setAdminTutorDocsMap] = useState<Record<string, TutorDocument>>({});
   const [adminTuitions, setAdminTuitions] = useState<TuitionPost[]>([]);
-  const [adminGuardianTuitionsMap, setAdminGuardianTuitionsMap] = useState<Record<string, GuardianTuitionRecord>>({});
   const [adminApps, setAdminApps] = useState<TuitionApplication[]>([]);
 
   const [toast, setToast] = useState<string | null>(null);
@@ -268,9 +270,18 @@ function MainApp() {
     return remoteTuitions;
   };
 
-  // Load live catalog options + open tuitions and resolve ?c=<code> or ?tuition=<id> deep links
+  // Load live catalog options + site copy + open tuitions and resolve ?c=<code> or ?tuition=<id> deep links
   useEffect(() => {
-    void fetchSiteCatalog().then(setCatalog);
+    void Promise.all([fetchSiteCatalogWithMeta(), fetchSiteContentWithMeta()])
+      .then(([catRes, contentRes]) => {
+        setCatalog(catRes.catalog);
+        setHasRemoteCatalog(catRes.exists);
+        setSiteContent(contentRes.content);
+        setHasRemoteContent(contentRes.exists);
+      })
+      .finally(() => {
+        setContentLoaded(true);
+      });
     void loadPublicTuitions().then(async (list) => {
       const deep = parseDeepLinkParams(window.location.search);
       if (!deep.tuitionId && !deep.tuitionCode) return;
@@ -500,17 +511,13 @@ function MainApp() {
   const loadAdminData = async () => {
     if (!isAdmin) return;
     try {
-      const [allTutors, allTutorDocs, allTuitions, allApps] = await Promise.all([
+      const [allTutors, allTuitions, allApps] = await Promise.all([
         fetchAllTutorsAdmin(),
-        fetchAllTutorDocsAdmin(),
         fetchAllTuitionsAdmin(),
         fetchAllApplicationsAdmin(),
       ]);
-      const gMap = await fetchAllGuardianTuitionsMapAdmin(allTuitions);
       setAdminTutors(allTutors);
-      setAdminTutorDocsMap(allTutorDocs);
       setAdminTuitions(allTuitions);
-      setAdminGuardianTuitionsMap(gMap);
       setAdminApps(allApps);
     } catch (err) {
       console.error('Admin fetch error:', err);
@@ -959,70 +966,105 @@ function MainApp() {
   };
 
   const handleDeleteTuition = async (tuitionId: string, gPhoneKey?: string) => {
-    if (isAdmin && view === 'admin') {
-      await deleteTuitionCompletelyAdmin(tuitionId, gPhoneKey);
-      await loadAdminData();
-    } else {
-      await deleteTuitionPost(tuitionId, gPhoneKey);
-      setGuardianTuitions((prev) => prev.filter((x) => x.id !== tuitionId));
-      setAdminTuitions((prev) => prev.filter((x) => x.id !== tuitionId));
-    }
+    await deleteTuitionPost(tuitionId, gPhoneKey);
+    setGuardianTuitions((prev) => prev.filter((x) => x.id !== tuitionId));
+    setAdminTuitions((prev) => prev.filter((x) => x.id !== tuitionId));
     void loadPublicTuitions();
-    showToast(lang === 'bn' ? 'টিউশন সম্পূর্ণ মুছে ফেলা হয়েছে।' : 'Tuition deleted permanently.');
+    showToast(lang === 'bn' ? 'টিউশন মুছে ফেলা হয়েছে।' : 'Tuition deleted.');
   };
 
   const handleDeleteTutor = async (tutorId: string) => {
-    await deleteTutorCompletelyAdmin(tutorId);
-    await loadAdminData();
-    void loadPublicTuitions();
-    showToast(lang === 'bn' ? 'টিউটর ও সকল তথ্য মুছে ফেলা হয়েছে।' : 'Tutor deleted completely.');
+    await deleteTutorAdmin(tutorId);
+    setAdminTutors((prev) => prev.filter((x) => x.uid !== tutorId));
+    showToast(lang === 'bn' ? 'টিউটর মুছে ফেলা হয়েছে।' : 'Tutor deleted.');
   };
 
   const handleAdminUpdateTutor = async (
     tutorId: string,
-    tutorPatch: Parameters<typeof adminUpdateTutor>[1],
-    docPatch?: Parameters<typeof adminUpdateTutor>[2]
+    patch: {
+      name: string;
+      year: string;
+      batch: string;
+      course: string;
+      gender: Gender;
+      subjects: string[];
+      preferredAreas: string[];
+      expectedSalary: number;
+      experience: string;
+      bio: string;
+      verificationStatus: VerificationStatus;
+    }
   ) => {
-    await adminUpdateTutor(tutorId, tutorPatch, docPatch);
-    await loadAdminData();
-    showToast(lang === 'bn' ? 'টিউটর তথ্য আপডেট হয়েছে।' : 'Tutor updated.');
+    await updateTutorAdmin(tutorId, patch);
+    setAdminTutors((prev) =>
+      prev.map((x) =>
+        x.uid === tutorId
+          ? {
+              ...x,
+              ...patch,
+              verified: patch.verificationStatus === 'approved',
+            }
+          : x
+      )
+    );
+    showToast(lang === 'bn' ? 'টিউটরের তথ্য আপডেট হয়েছে।' : 'Tutor profile updated.');
   };
 
-  const handleAdminUpdateTuitionFull = async (
+  const handleAdminUpdateTuition = async (
     tuitionId: string,
     guardianPhoneKey: string,
-    data: Parameters<typeof adminUpdateTuition>[2]
+    data: TuitionPostInput,
+    status: TuitionStatus
   ) => {
-    await adminUpdateTuition(tuitionId, guardianPhoneKey, data);
-    await loadAdminData();
-    void loadPublicTuitions();
+    await updateTuitionPost(tuitionId, guardianPhoneKey, data);
+    await updateTuitionStatus(tuitionId, guardianPhoneKey, status);
+    await loadPublicTuitions();
+    if (isAdmin) {
+      const allTuitions = await fetchAllTuitionsAdmin();
+      setAdminTuitions(allTuitions);
+    }
     showToast(lang === 'bn' ? 'টিউশন তথ্য আপডেট হয়েছে।' : 'Tuition updated.');
   };
 
   const handleAdminUpdateApplication = async (
     app: TuitionApplication,
-    patch: Parameters<typeof adminUpdateApplication>[1]
+    patch: {
+      status: ApplicationStatus;
+      message: string;
+      tutorPhoneShared: string;
+      guardianPhoneShared: string;
+      guardianAddressShared: string;
+      contactConfirmed: boolean;
+    }
   ) => {
-    await adminUpdateApplication(app, patch);
-    await loadAdminData();
-    void loadPublicTuitions();
-    showToast(lang === 'bn' ? 'লেনদেন স্ট্যাটাস আপডেট হয়েছে।' : 'Transaction updated.');
+    await updateApplicationAdmin(app, patch);
+    setAdminApps((prev) => prev.map((x) => (x.id === app.id ? { ...x, ...patch } : x)));
+    showToast(lang === 'bn' ? 'আবেদন আপডেট হয়েছে।' : 'Application updated.');
   };
 
   const handleAdminDeleteApplication = async (app: TuitionApplication) => {
     await deleteApplicationAdmin(app);
-    await loadAdminData();
-    showToast(lang === 'bn' ? 'আবেদনটি মুছে ফেলা হয়েছে।' : 'Application deleted.');
+    setAdminApps((prev) => prev.filter((x) => x.id !== app.id));
+    showToast(lang === 'bn' ? 'আবেদন মুছে ফেলা হয়েছে।' : 'Application deleted.');
   };
 
-  const handleAdminWipeAllData = async () => {
-    const res = await wipeAllDataAdmin();
-    await loadAdminData();
-    void loadPublicTuitions();
+  const handleSaveSiteContent = async (nextContent: SiteContent) => {
+    const saved = await saveSiteContent(nextContent);
+    setSiteContent(saved);
+    setHasRemoteContent(true);
+    showToast(lang === 'bn' ? 'সাইটের টেক্সট সংরক্ষিত হয়েছে।' : 'Site copy saved.');
+  };
+
+  const handlePushAllConfig = async (nextCatalog: SiteCatalog, nextContent: SiteContent) => {
+    const saved = await pushAllConfigToFirebase(nextCatalog, nextContent);
+    setCatalog(saved.catalog);
+    setSiteContent(saved.content);
+    setHasRemoteCatalog(true);
+    setHasRemoteContent(true);
     showToast(
       lang === 'bn'
-        ? `সব ডেটা মুছে ফেলা হয়েছে (${res.deletedDocs}টি রেকর্ড)।`
-        : `All data wiped (${res.deletedDocs} records).`
+        ? 'সকল অপশন ও টেক্সট Firebase-এ পুশ করা হয়েছে!'
+        : 'All options & text pushed to Firebase!'
     );
   };
 
@@ -1155,7 +1197,21 @@ function MainApp() {
   };
 
   return (
-    <div className="min-h-dvh flex flex-col overflow-x-clip">
+    <SiteContentProvider
+      content={siteContent}
+      contentLoaded={contentLoaded}
+      hasRemoteContent={hasRemoteContent}
+      hasRemoteCatalog={hasRemoteCatalog}
+    >
+      <div className="min-h-dvh flex flex-col overflow-x-clip">
+        {!contentLoaded && (
+          <div
+            aria-hidden="true"
+            className="h-0.5 w-full bg-[var(--accent)]/25 overflow-hidden fixed top-0 left-0 z-50"
+          >
+            <div className="h-full w-1/3 bg-[var(--accent)] animate-pulse" />
+          </div>
+        )}
       <Navbar
         view={view}
         onNavigate={navigate}
@@ -1240,15 +1296,11 @@ function MainApp() {
             lang={lang}
             isAdmin={isAdmin}
             tutors={adminTutors}
-            tutorDocsMap={adminTutorDocsMap}
             tuitions={adminTuitions}
-            guardianTuitionsMap={adminGuardianTuitionsMap}
             applications={adminApps}
-            nowMs={nowMs}
             userLocation={userLocation}
             locating={locating}
             onRefreshLocation={() => refreshLocation(false)}
-            onRefreshAll={loadAdminData}
             adminAuthLoading={adminAuthLoading}
             adminAuthError={adminAuthError}
             onClearAdminAuthError={() => setAdminAuthError(null)}
@@ -1257,21 +1309,24 @@ function MainApp() {
             onVerifyTutor={handleVerifyTutor}
             onUpdateTutor={handleAdminUpdateTutor}
             onDeleteTutor={handleDeleteTutor}
+            onUpdateTuition={handleAdminUpdateTuition}
             onUpdateTuitionStatus={handleUpdateTuitionStatus}
-            onUpdateTuitionFull={handleAdminUpdateTuitionFull}
             onDeleteTuition={handleDeleteTuition}
-            onPostTuition={handlePostTuition}
             onUpdateApplication={handleAdminUpdateApplication}
             onDeleteApplication={handleAdminDeleteApplication}
-            onWipeAllData={handleAdminWipeAllData}
+            onPostTuition={handlePostTuition}
             catalog={catalog}
             onSaveCatalog={async (nextCatalog) => {
               const saved = await saveSiteCatalog(nextCatalog);
               setCatalog(saved);
+              setHasRemoteCatalog(true);
               showToast(
                 lang === 'bn' ? 'অপশন ও সেশন সংরক্ষিত হয়েছে।' : 'Options & sessions saved.'
               );
             }}
+            content={siteContent}
+            onSaveContent={handleSaveSiteContent}
+            onPushAllConfig={handlePushAllConfig}
           />
         )}
       </main>
@@ -1308,7 +1363,8 @@ function MainApp() {
           {toast}
         </div>
       )}
-    </div>
+      </div>
+    </SiteContentProvider>
   );
 }
 

@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { GenderPreference, Language, SiteCatalog, TuitionApplication, TuitionPost } from '../types';
-import { getCopy } from '../i18n/translations';
+import { useSiteCopy } from '../i18n/SiteContentContext';
 import { CHATTOGRAM_AREAS, SUBJECT_OPTIONS } from '../data/seed';
 import {
   buildTuitionShareUrl,
@@ -66,7 +66,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
   onGoTutorProfile,
   onSubmitApplication,
 }) => {
-  const t = getCopy(lang);
+  const t = useSiteCopy(lang);
   const bn = lang === 'bn';
   const areaOptions = catalog?.areas ?? CHATTOGRAM_AREAS;
   const subjectOptions = catalog?.subjects ?? SUBJECT_OPTIONS;

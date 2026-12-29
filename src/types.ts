@@ -16,6 +16,14 @@ export interface SiteCatalog {
   updatedAt?: unknown;
 }
 
+export type CopyMap = Record<string, Record<string, string>>;
+
+export interface SiteContent {
+  bn: CopyMap;
+  en: CopyMap;
+  updatedAt?: unknown;
+}
+
 export type AppView =
   | 'home'
   | 'tuitions'
