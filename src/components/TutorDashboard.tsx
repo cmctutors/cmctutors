@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, MapPin, Phone, PhoneCall, Upload } from 'lucide-react';
+import { Clock, MapPin, Phone, PhoneCall, Upload, User } from 'lucide-react';
 import {
   Gender,
   Language,
@@ -15,7 +15,6 @@ import {
   CMC_COURSES,
   CMC_SESSIONS,
   CMC_YEARS,
-  GENERATED_AVATARS,
   SUBJECT_OPTIONS,
 } from '../data/seed';
 import { compressImageFile, estimateDataUrlBytes, formatBytes } from '../utils/imageCompress';
@@ -97,7 +96,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
   );
   const [experience, setExperience] = useState(tutorProfile?.experience ?? '');
   const [bio, setBio] = useState(tutorProfile?.bio ?? '');
-  const [photoUrl, setPhotoUrl] = useState(tutorProfile?.photoUrl ?? GENERATED_AVATARS[0].url);
+  const [photoUrl, setPhotoUrl] = useState(tutorProfile?.photoUrl ?? '');
   const [studentIdImage, setStudentIdImage] = useState(tutorDoc?.studentIdImage ?? '');
   const [nidImage, setNidImage] = useState(tutorDoc?.nidImage ?? '');
 
@@ -313,29 +312,20 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
             </h2>
 
             <div className="flex flex-wrap items-center gap-4">
-              <img
-                src={photoUrl}
-                alt="Selected tutor portrait"
-                referrerPolicy="no-referrer"
-                className="w-20 h-20 rounded-2xl object-cover object-top border border-[var(--border-glass)]"
-              />
-              <div className="flex flex-wrap items-center gap-2.5">
-                {GENERATED_AVATARS.map((av) => (
-                  <button
-                    key={av.id}
-                    type="button"
-                    onClick={() => setPhotoUrl(av.url)}
-                    className={`w-14 h-14 rounded-xl overflow-hidden border-2 transition-transform cursor-pointer ${
-                      photoUrl === av.url
-                        ? 'border-[var(--accent)] scale-105'
-                        : 'border-transparent opacity-80 hover:opacity-100'
-                    }`}
-                    aria-label={bn ? av.labelBn : av.labelEn}
-                  >
-                    <img src={av.url} alt={av.labelEn} className="w-full h-full object-cover object-top" />
-                  </button>
-                ))}
-                <label className="btn-glass-3d min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
+              {photoUrl ? (
+                <img
+                  src={photoUrl}
+                  alt="Uploaded tutor portrait"
+                  referrerPolicy="no-referrer"
+                  className="w-20 h-20 rounded-2xl object-cover object-top border border-[var(--border-glass)]"
+                />
+              ) : (
+                <div className="w-20 h-20 rounded-2xl glass-subtle border border-[var(--border-glass)] flex items-center justify-center text-[var(--text-muted)]">
+                  <User className="w-8 h-8" aria-hidden="true" />
+                </div>
+              )}
+              <div className="space-y-1.5">
+                <label className="btn-glass-3d min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
                   <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{compressingKey === 'avatar' ? '...' : t.tutorDash.uploadAvatar}</span>
                   <input
@@ -345,6 +335,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                     onChange={(e) => handleImageUpload(e.target.files?.[0], 'avatar')}
                   />
                 </label>
+                <p className="text-xs text-[var(--text-muted)]">{t.tutorDash.avatarHint}</p>
               </div>
             </div>
           </div>
@@ -589,7 +580,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   <div className="space-y-1">
                     <img
                       src={studentIdImage}
-                      alt="Uploaded CMC Student ID"
+                      alt="Uploaded Student ID Card or Any Proof"
                       className="w-full h-36 object-cover rounded-xl border border-[var(--border-glass)]"
                     />
                     <p className="text-xs font-mono-nums text-[var(--accent)]">
@@ -620,7 +611,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   <div className="space-y-1">
                     <img
                       src={nidImage}
-                      alt="Uploaded NID card"
+                      alt="Uploaded NID or Birth Certificate"
                       className="w-full h-36 object-cover rounded-xl border border-[var(--border-glass)]"
                     />
                     <p className="text-xs font-mono-nums text-[var(--accent)]">

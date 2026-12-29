@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
   Check,
+  CheckCircle2,
+  Clock,
   CloudUpload,
   Crosshair,
   Database,
@@ -10,17 +12,25 @@ import {
   Eye,
   FileText,
   Inbox,
+  List,
+  Lock,
+  LockOpen,
   LogOut,
   MapPin,
   Pencil,
   PhoneCall,
   Plus,
+  RefreshCw,
+  Save,
   Search,
+  Send,
   Settings,
   ShieldAlert,
   Trash2,
+  User,
   Users,
   X,
+  XCircle,
 } from 'lucide-react';
 import {
   ApplicationStatus,
@@ -132,7 +142,10 @@ interface AdminPanelProps {
       contactConfirmed: boolean;
     }
   ) => Promise<void>;
+  onRespondApplication?: (app: TuitionApplication, decision: 'accepted' | 'declined') => Promise<void>;
+  onConfirmApplicationContact?: (app: TuitionApplication) => Promise<void>;
   onDeleteApplication?: (app: TuitionApplication) => Promise<void>;
+  onRefreshData?: () => Promise<void>;
   onPostTuition: (data: TuitionPostInput) => Promise<void>;
   catalog?: SiteCatalog;
   onSaveCatalog?: (catalog: SiteCatalog) => Promise<void>;
@@ -172,7 +185,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onUpdateTuitionStatus,
   onDeleteTuition,
   onUpdateApplication,
+  onRespondApplication,
+  onConfirmApplicationContact,
   onDeleteApplication,
+  onRefreshData,
   onPostTuition,
   catalog,
   onSaveCatalog,
@@ -192,12 +208,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     'tutors' | 'tuitions' | 'post' | 'apps' | 'settings' | 'content' | 'data'
   >('tutors');
   const [search, setSearch] = useState('');
+  const [appStatusFilter, setAppStatusFilter] = useState<'all' | ApplicationStatus>('all');
   const [inspectDoc, setInspectDoc] = useState<{ tutor: TutorProfile; doc: TutorDocument } | null>(null);
   const [inspectTuition, setInspectTuition] = useState<GuardianTuitionRecord | null>(null);
   const [editingTutor, setEditingTutor] = useState<TutorProfile | null>(null);
   const [editingTuition, setEditingTuition] = useState<GuardianTuitionRecord | null>(null);
   const [editingApp, setEditingApp] = useState<TuitionApplication | null>(null);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   // Dynamic Catalog Editor state (Sessions, Areas, Subjects, Classes, Curriculums)
   const [draftCatalog, setDraftCatalog] = useState<SiteCatalog>(activeCatalog);
@@ -261,6 +279,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         .includes(q)
     );
   }, [tuitions, search]);
+
+  const filteredApps = useMemo(() => {
+    const byStatus =
+      appStatusFilter === 'all'
+        ? applications
+        : applications.filter((a) => a.status === appStatusFilter);
+    const q = search.trim().toLowerCase().replace(/^#/, '');
+    if (!q) return byStatus;
+    return byStatus.filter((a) =>
+      `${a.tuitionCode ?? ''} ${a.tuitionTitle} ${a.tutorName} ${a.status} ${a.tutorPhoneShared} ${a.guardianPhoneShared}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [applications, appStatusFilter, search]);
 
   const handleAddCatalogItem = (field: keyof Omit<SiteCatalog, 'updatedAt'>) => {
     const raw = (newItemInputs[field] ?? '').trim().slice(0, 60);
@@ -481,16 +513,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <h1 className="font-display text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
+    <div className="max-w-6xl mx-auto px-2.5 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="font-display text-lg sm:text-2xl font-bold text-[var(--text-primary)] truncate">
           Admin
         </h1>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onRefreshData && (
+            <button
+              type="button"
+              disabled={refreshing}
+              title="Refresh data"
+              aria-label="Refresh data"
+              onClick={() => {
+                setRefreshing(true);
+                void onRefreshData()
+                  .then(() => setCatalogMsg('Refreshed'))
+                  .catch((err) => setCatalogMsg(err instanceof Error ? err.message : 'Refresh failed'))
+                  .finally(() => setRefreshing(false));
+              }}
+              className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </button>
+          )}
           {onPushAllConfig && (
             <button
               type="button"
               disabled={catalogBusy}
+              title="Push all config to Firebase"
+              aria-label="Push all config to Firebase"
               onClick={() => {
                 setCatalogBusy(true);
                 void onPushAllConfig(draftCatalog, content ?? DEFAULT_SITE_CONTENT)
@@ -498,43 +550,47 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   .catch((err) => setCatalogMsg(err instanceof Error ? err.message : 'Push failed'))
                   .finally(() => setCatalogBusy(false));
               }}
-              className="btn-glass-primary h-8 inline-flex items-center gap-1 px-3 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-60"
+              className="btn-glass-primary w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer disabled:opacity-50"
             >
-              <CloudUpload className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Push All</span>
+              <CloudUpload className="w-4 h-4" aria-hidden="true" />
             </button>
           )}
           {onExportAllData && (
             <button
               type="button"
+              title="Export JSON backup"
+              aria-label="Export JSON backup"
               onClick={() => {
-                void onExportAllData().then((payload) => {
-                  const blob = new Blob([JSON.stringify(payload, null, 2)], {
-                    type: 'application/json',
-                  });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `cmctutors-backup-${new Date().toISOString().slice(0, 10)}.json`;
-                  document.body.appendChild(a);
-                  a.click();
-                  document.body.removeChild(a);
-                  URL.revokeObjectURL(url);
-                });
+                void onExportAllData()
+                  .then((payload) => {
+                    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+                      type: 'application/json',
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `cmctutors-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    setCatalogMsg('Backup exported');
+                  })
+                  .catch((err) => setCatalogMsg(err instanceof Error ? err.message : 'Export failed'));
               }}
-              className="btn-glass-3d h-8 inline-flex items-center gap-1 px-3 rounded-xl text-xs font-medium cursor-pointer"
+              className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Export</span>
+              <Download className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
             </button>
           )}
           <button
             type="button"
+            title="Sign out"
+            aria-label="Sign out"
             onClick={() => void onAdminSignOut()}
-            className="btn-glass-3d h-8 inline-flex items-center gap-1 px-3 rounded-xl text-xs font-medium cursor-pointer"
+            className="btn-glass-danger w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
           >
-            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Sign Out</span>
+            <LogOut className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -542,13 +598,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {adminAuthError && (
         <div
           role="alert"
-          className="text-xs sm:text-sm text-red-900 bg-red-50/90 border border-red-300/70 rounded-2xl px-4 py-3 flex items-start justify-between gap-2 leading-relaxed break-words"
+          className="text-xs sm:text-sm text-red-900 bg-red-50/90 border border-red-300/70 rounded-2xl px-3.5 py-2.5 flex items-start justify-between gap-2 leading-relaxed break-words"
         >
           <span className="min-w-0">{adminAuthError}</span>
           {onClearAdminAuthError && (
             <button
               type="button"
               onClick={onClearAdminAuthError}
+              title="Dismiss"
               aria-label="Dismiss error"
               className="shrink-0 text-red-800 hover:text-red-950 cursor-pointer mt-0.5"
             >
@@ -558,48 +615,90 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div className="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-2xl glass-subtle">
+      {/* Icon-only shortcut navigation dock */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex items-center gap-1 p-1 rounded-2xl glass-subtle overflow-x-auto max-w-full">
           {(
             [
-              { id: 'tutors', label: `Tutors (${tutors.length})`, Icon: Users },
-              { id: 'tuitions', label: `Tuitions (${tuitions.length})`, Icon: BookOpen },
-              { id: 'post', label: 'Post', Icon: Plus },
-              { id: 'apps', label: `Apps (${applications.length})`, Icon: Inbox },
-              { id: 'settings', label: 'Options', Icon: Settings },
-              { id: 'content', label: 'Text', Icon: FileText },
-              { id: 'data', label: `Data (${accounts.length})`, Icon: Database },
+              { id: 'tutors', label: 'Tutors', count: tutors.length, Icon: Users },
+              { id: 'tuitions', label: 'Tuitions', count: tuitions.length, Icon: BookOpen },
+              { id: 'post', label: 'Post Tuition', count: null, Icon: Plus },
+              { id: 'apps', label: 'Applications', count: applications.length, Icon: Inbox },
+              { id: 'settings', label: 'Options', count: null, Icon: Settings },
+              { id: 'content', label: 'Site Text', count: null, Icon: FileText },
+              { id: 'data', label: 'Data & Accounts', count: accounts.length, Icon: Database },
             ] as const
-          ).map(({ id, label, Icon }) => (
+          ).map(({ id, label, count, Icon }) => (
             <button
               key={id}
               type="button"
+              title={count !== null ? `${label} (${count})` : label}
+              aria-label={count !== null ? `${label} (${count})` : label}
               onClick={() => setTab(id)}
-              className={`h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              className={`relative w-10 h-10 shrink-0 rounded-xl inline-flex items-center justify-center cursor-pointer ${
                 tab === id
                   ? 'btn-glass-primary'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{label}</span>
+              <Icon className="w-4 h-4" aria-hidden="true" />
+              {count !== null && count > 0 && (
+                <span
+                  className={`absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-mono-nums font-bold inline-flex items-center justify-center leading-none ${
+                    tab === id
+                      ? 'bg-white text-[var(--accent)]'
+                      : 'bg-[var(--accent)] text-white'
+                  }`}
+                >
+                  {count > 99 ? '99+' : count}
+                </span>
+              )}
             </button>
           ))}
         </div>
 
-        {(tab === 'tutors' || tab === 'tuitions') && (
-          <div className="relative w-full sm:w-64">
-            <Search
-              className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={bn ? 'খুঁজুন...' : 'Filter...'}
-              className="w-full h-10 pl-9 pr-3 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
-            />
+        {(tab === 'tutors' || tab === 'tuitions' || tab === 'apps') && (
+          <div className="flex items-center gap-1.5 w-full sm:w-auto">
+            {tab === 'apps' && (
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl glass-subtle shrink-0">
+                {(
+                  [
+                    { id: 'all', label: 'All apps', Icon: List },
+                    { id: 'pending', label: 'Pending', Icon: Clock },
+                    { id: 'accepted', label: 'Accepted', Icon: CheckCircle2 },
+                    { id: 'declined', label: 'Declined', Icon: XCircle },
+                  ] as const
+                ).map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    title={label}
+                    aria-label={label}
+                    onClick={() => setAppStatusFilter(id)}
+                    className={`w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer ${
+                      appStatusFilter === id
+                        ? 'btn-glass-primary'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="relative flex-1 sm:w-52">
+              <Search
+                className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search..."
+                className="w-full h-9 pl-8 pr-3 rounded-xl text-xs sm:text-sm glass-subtle text-[var(--text-primary)]"
+              />
+            </div>
           </div>
         )}
       </div>
@@ -629,11 +728,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
                 <div className="flex items-center gap-4">
-                  <img
-                    src={tutor.photoUrl}
-                    alt={tutor.name}
-                    className="w-14 h-14 rounded-xl object-cover object-top shrink-0"
-                  />
+                  {tutor.photoUrl ? (
+                    <img
+                      src={tutor.photoUrl}
+                      alt={tutor.name}
+                      className="w-14 h-14 rounded-xl object-cover object-top shrink-0"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-xl glass-subtle border border-[var(--border-glass)] flex items-center justify-center text-[var(--text-muted)] shrink-0">
+                      <User className="w-6 h-6" aria-hidden="true" />
+                    </div>
+                  )}
                   <div className="space-y-0.5">
                     <h2 className="font-display font-semibold text-[var(--text-primary)]">
                       {tutor.name}
@@ -648,50 +753,59 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 shrink-0">
                   {tutor.hasDocuments && (
                     <button
                       type="button"
-                      onClick={() => handleInspectDocs(tutor)}
-                      className="btn-glass-3d inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                      title={t.admin.viewDocs}
+                      aria-label={t.admin.viewDocs}
+                      onClick={() => void handleInspectDocs(tutor)}
+                      className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
                     >
-                      <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{t.admin.viewDocs}</span>
+                      <Eye className="w-4 h-4" aria-hidden="true" />
                     </button>
                   )}
                   <button
                     type="button"
-                    onClick={() => onVerifyTutor(tutor.uid, 'approved')}
-                    className="btn-glass-primary inline-flex items-center gap-1 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                    title={t.admin.approve}
+                    aria-label={t.admin.approve}
+                    onClick={() => void onVerifyTutor(tutor.uid, 'approved')}
+                    className={`w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer ${
+                      tutor.verificationStatus === 'approved'
+                        ? 'btn-glass-primary opacity-100'
+                        : 'btn-glass-3d text-emerald-700'
+                    }`}
                   >
-                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{t.admin.approve}</span>
+                    <Check className="w-4 h-4" aria-hidden="true" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => onVerifyTutor(tutor.uid, 'rejected')}
-                    className="btn-glass-3d inline-flex items-center gap-1 px-3.5 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+                    title={t.admin.reject}
+                    aria-label={t.admin.reject}
+                    onClick={() => void onVerifyTutor(tutor.uid, 'rejected')}
+                    className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
                   >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{t.admin.reject}</span>
+                    <X className="w-4 h-4" aria-hidden="true" />
                   </button>
                   {onUpdateTutor && (
                     <button
                       type="button"
+                      title="Edit tutor"
+                      aria-label="Edit tutor"
                       onClick={() => setEditingTutor(tutor)}
-                      className="btn-glass-3d inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                      className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
                     >
                       <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{bn ? 'এডিট' : 'Edit'}</span>
                     </button>
                   )}
                   <button
                     type="button"
-                    onClick={() => onDeleteTutor(tutor.uid)}
-                    className="btn-glass-danger inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                    title={t.admin.delete}
+                    aria-label={t.admin.delete}
+                    onClick={() => void onDeleteTutor(tutor.uid)}
+                    className="btn-glass-danger w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{t.admin.delete}</span>
                   </button>
                 </div>
               </article>
@@ -701,17 +815,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       )}
 
       {tab === 'tuitions' && (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {filteredTuitions.map((job) => (
             <article
               key={job.id}
-              className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              className="glass-panel rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
               <div className="space-y-0.5 min-w-0">
                 <p className="font-mono-nums text-[11px] font-medium text-[var(--accent)]">
                   #{getTuitionCode(job)} · {job.status}
                 </p>
-                <h2 className="font-display font-semibold text-[var(--text-primary)] break-words">
+                <h2 className="font-display text-sm sm:text-base font-semibold text-[var(--text-primary)] break-words">
                   {job.studentClass} · {job.curriculum} — {job.area}
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
@@ -721,27 +835,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <p className="text-xs text-[var(--text-muted)]">{job.preferredTime}</p>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
+                  title="Full data"
+                  aria-label="Full data"
                   onClick={() => void handleInspectTuition(job)}
-                  className="btn-glass-3d inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                  className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
                 >
-                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{bn ? 'পূর্ণ তথ্য' : 'Full Data'}</span>
+                  <Eye className="w-4 h-4" aria-hidden="true" />
                 </button>
                 {onUpdateTuition && (
                   <button
                     type="button"
+                    title="Edit tuition"
+                    aria-label="Edit tuition"
                     onClick={() => void handleStartEditTuition(job)}
-                    className="btn-glass-3d inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer"
+                    className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
                   >
                     <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{bn ? 'এডিট' : 'Edit'}</span>
                   </button>
                 )}
                 <button
                   type="button"
+                  title={job.status === 'closed' ? 'Re-open tuition' : 'Close tuition'}
+                  aria-label={job.status === 'closed' ? 'Re-open tuition' : 'Close tuition'}
                   onClick={() =>
                     void onUpdateTuitionStatus(
                       job.id,
@@ -749,23 +867,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       job.status === 'closed' ? 'open' : 'closed'
                     )
                   }
-                  className="btn-glass-3d px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                  className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
                 >
-                  {job.status === 'closed'
-                    ? bn
-                      ? 'চালু'
-                      : 'Re-open'
-                    : bn
-                    ? 'বন্ধ'
-                    : 'Close'}
+                  {job.status === 'closed' ? (
+                    <LockOpen className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                  ) : (
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
                 </button>
                 <button
                   type="button"
-                  onClick={() => onDeleteTuition(job.id, job.guardianPhoneKey)}
-                  className="btn-glass-danger inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                  title={t.admin.delete}
+                  aria-label={t.admin.delete}
+                  onClick={() => void onDeleteTuition(job.id, job.guardianPhoneKey)}
+                  className="btn-glass-danger w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{t.admin.delete}</span>
                 </button>
               </div>
             </article>
@@ -774,25 +891,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       )}
 
       {tab === 'post' && (
-        <form onSubmit={handleAdminPostSubmit} className="glass-panel rounded-3xl p-5 sm:p-8 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+        <form onSubmit={handleAdminPostSubmit} className="glass-panel rounded-3xl p-4 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
               {t.admin.tabPostTuition}
             </h2>
             <button
               type="button"
               disabled={locating}
+              title={
+                capturedLoc
+                  ? `GPS: ${capturedLoc.nearestArea || ''} (${capturedLoc.lat.toFixed(3)}, ${capturedLoc.lng.toFixed(3)})`
+                  : 'Capture GPS'
+              }
+              aria-label="Capture GPS"
               onClick={handleCaptureGps}
-              className="btn-glass-3d min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+              className={`w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer ${
+                capturedLoc ? 'btn-glass-primary' : 'btn-glass-3d'
+              }`}
             >
-              <Crosshair className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-              <span>
-                {capturedLoc
-                  ? `${capturedLoc.nearestArea || 'GPS'} (${capturedLoc.lat.toFixed(3)}, ${capturedLoc.lng.toFixed(3)})`
-                  : bn
-                  ? 'GPS নিন'
-                  : 'Capture GPS'}
-              </span>
+              <Crosshair className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
@@ -861,9 +979,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 onChange={(e) => setStudentGender(e.target.value as StudentGender)}
                 className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               >
-                <option value="male">{bn ? 'ছাত্র' : 'Boy'}</option>
-                <option value="female">{bn ? 'ছাত্রী' : 'Girl'}</option>
-                <option value="other">{bn ? 'অন্যান্য' : 'Other'}</option>
+                <option value="male">{bn ? 'পুরুষ (Male)' : 'Male'}</option>
+                <option value="female">{bn ? 'মহিলা (Female)' : 'Female'}</option>
+                <option value="other">{bn ? 'উভয় (Both)' : 'Both'}</option>
               </select>
             </div>
 
@@ -1082,74 +1200,112 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
           {formErrors.submit && <p className="text-xs text-red-700">{formErrors.submit}</p>}
 
-          <button
-            type="submit"
-            disabled={busy}
-            className="btn-glass-primary min-h-[46px] px-6 py-3 rounded-2xl text-sm font-semibold cursor-pointer"
-          >
-            {busy ? t.guardianDash.posting : t.guardianDash.submitPost}
-          </button>
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={busy}
+              title={t.guardianDash.submitPost}
+              aria-label={t.guardianDash.submitPost}
+              className="btn-glass-primary w-11 h-11 inline-flex items-center justify-center rounded-2xl cursor-pointer disabled:opacity-60"
+            >
+              <Send className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
         </form>
       )}
 
       {tab === 'apps' && (
-        <div className="space-y-3">
-          {applications.length === 0 ? (
-            <div className="glass-panel rounded-2xl p-8 text-center text-sm text-[var(--text-secondary)]">
-              {bn ? 'কোনো আবেদন নেই।' : 'No applications yet.'}
+        <div className="space-y-2.5">
+          {filteredApps.length === 0 ? (
+            <div className="glass-panel rounded-2xl p-6 text-center text-sm text-[var(--text-secondary)]">
+              No applications
             </div>
           ) : (
-            applications.map((app) => (
+            filteredApps.map((app) => (
               <article
                 key={app.id}
-                className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
+                className="glass-panel rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
               >
-                <div className="space-y-1 min-w-0">
-                  <p className="text-xs text-[var(--accent)] font-medium">
+                <div className="space-y-0.5 min-w-0">
+                  <p className="text-[11px] text-[var(--accent)] font-medium">
                     {app.tuitionCode ? <span className="font-mono-nums">#{app.tuitionCode} · </span> : null}
                     {app.tuitionTitle}
                   </p>
-                  <h2 className="font-display font-semibold text-[var(--text-primary)]">
+                  <h2 className="font-display text-sm sm:text-base font-semibold text-[var(--text-primary)]">
                     {app.tutorName} ({app.tutorYear} · {app.tutorBatch} · {app.tutorCourse}
                     {app.tutorGender ? ` · ${app.tutorGender}` : ''})
                   </h2>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Status: {app.status}
-                    {app.contactConfirmed ? ' · Contact Confirmed' : ''} · Tutor Phone:{' '}
-                    {app.tutorPhoneShared || 'Not shared'} · Guardian Phone:{' '}
-                    {app.guardianPhoneShared || 'Hidden'}
+                  <p className="text-xs text-[var(--text-secondary)] break-words">
+                    {app.status}
+                    {app.contactConfirmed ? ' · Contacted' : ''} · T:{' '}
+                    {app.tutorPhoneShared || '—'} · G: {app.guardianPhoneShared || '—'}
                   </p>
                   {app.guardianNameShared && (
-                    <p className="text-xs text-[var(--text-muted)]">
-                      Guardian: {app.guardianNameShared} · {app.guardianAddressShared}
+                    <p className="text-xs text-[var(--text-muted)] break-words">
+                      {app.guardianNameShared} · {app.guardianAddressShared}
                     </p>
                   )}
                   {app.message && (
                     <p className="text-xs text-[var(--text-secondary)] pt-0.5 break-words">
-                      Note: {app.message}
+                      “{app.message}”
                     </p>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onRespondApplication && app.status !== 'accepted' && (
+                    <button
+                      type="button"
+                      title="Accept application"
+                      aria-label="Accept application"
+                      onClick={() => void onRespondApplication(app, 'accepted')}
+                      className="btn-glass-primary w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  )}
+                  {onRespondApplication && app.status !== 'declined' && (
+                    <button
+                      type="button"
+                      title="Decline application"
+                      aria-label="Decline application"
+                      onClick={() => void onRespondApplication(app, 'declined')}
+                      className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  )}
+                  {onConfirmApplicationContact && app.status === 'accepted' && !app.contactConfirmed && (
+                    <button
+                      type="button"
+                      title="Mark contacted"
+                      aria-label="Mark contacted"
+                      onClick={() => void onConfirmApplicationContact(app)}
+                      className="btn-glass-primary w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
+                    >
+                      <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                   {onUpdateApplication && (
                     <button
                       type="button"
+                      title="Edit application"
+                      aria-label="Edit application"
                       onClick={() => setEditingApp(app)}
-                      className="btn-glass-3d inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer"
+                      className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
                     >
                       <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{bn ? 'এডিট' : 'Edit'}</span>
                     </button>
                   )}
                   {onDeleteApplication && (
                     <button
                       type="button"
+                      title={t.admin.delete}
+                      aria-label={t.admin.delete}
                       onClick={() => void onDeleteApplication(app)}
-                      className="btn-glass-danger inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                      className="btn-glass-danger w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{t.admin.delete}</span>
                     </button>
                   )}
                 </div>
@@ -1160,69 +1316,45 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       )}
 
       {tab === 'settings' && (
-        <section className="glass-panel rounded-3xl p-5 sm:p-7 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="glass-panel rounded-3xl p-4 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Settings className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
-              <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-                {bn ? 'সেশন ও সব অপশন ব্যবস্থাপনা' : 'Manage Sessions & Site Options'}
+              <Settings className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+              <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+                Options
               </h2>
             </div>
             <button
               type="button"
               disabled={catalogBusy || !onSaveCatalog}
+              title="Save options"
+              aria-label="Save options"
               onClick={() => void handleSaveCatalog()}
-              className="btn-glass-primary min-h-[42px] px-5 py-2 rounded-xl text-sm font-medium cursor-pointer disabled:opacity-60"
+              className="btn-glass-primary w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer disabled:opacity-60"
             >
-              {catalogBusy
-                ? bn
-                  ? 'সংরক্ষণ হচ্ছে...'
-                  : 'Saving...'
-                : bn
-                ? 'পরিবর্তন সংরক্ষণ করুন'
-                : 'Save All Changes'}
+              <Save className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
           {catalogMsg && (
-            <div className="glass-subtle rounded-xl px-4 py-2.5 text-sm text-[var(--accent)] font-medium">
+            <div className="glass-subtle rounded-xl px-3.5 py-2 text-xs text-[var(--accent)] font-medium">
               {catalogMsg}
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {(
               [
-                {
-                  key: 'sessions',
-                  label: bn ? 'সিএমসি সেশন (যেমন: 2026-27)' : 'CMC Sessions (e.g. 2026-27)',
-                  placeholder: '2026-27',
-                },
-                {
-                  key: 'areas',
-                  label: bn ? 'এলাকা (চট্টগ্রাম)' : 'Chattogram Areas',
-                  placeholder: 'Bahaddarhat',
-                },
-                {
-                  key: 'subjects',
-                  label: bn ? 'বিষয়সমূহ' : 'Subjects',
-                  placeholder: 'Statistics',
-                },
-                {
-                  key: 'studentClasses',
-                  label: bn ? 'শ্রেণি / ক্লাস' : 'Student Classes',
-                  placeholder: 'Class 5',
-                },
-                {
-                  key: 'curriculums',
-                  label: bn ? 'মাধ্যম / কারিকুলাম' : 'Curriculums',
-                  placeholder: 'IB Diploma',
-                },
+                { key: 'sessions', label: 'Sessions', placeholder: '2026-27' },
+                { key: 'areas', label: 'Areas', placeholder: 'Bahaddarhat' },
+                { key: 'subjects', label: 'Subjects', placeholder: 'Statistics' },
+                { key: 'studentClasses', label: 'Classes', placeholder: 'Class 5' },
+                { key: 'curriculums', label: 'Curriculums', placeholder: 'IB Diploma' },
               ] as const
             ).map((section) => (
-              <div key={section.key} className="glass-subtle rounded-2xl p-4 space-y-3">
-                <p className="text-sm font-medium text-[var(--text-primary)]">{section.label}</p>
-                <div className="flex items-center gap-2">
+              <div key={section.key} className="glass-subtle rounded-2xl p-3.5 space-y-2.5">
+                <p className="text-xs font-semibold text-[var(--text-primary)]">{section.label}</p>
+                <div className="flex items-center gap-1.5">
                   <input
                     type="text"
                     value={newItemInputs[section.key]}
@@ -1237,15 +1369,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     }}
                     placeholder={section.placeholder}
                     maxLength={60}
-                    className="flex-1 min-w-0 h-10 px-3 rounded-xl text-base sm:text-sm glass-panel text-[var(--text-primary)]"
+                    className="flex-1 min-w-0 h-9 px-3 rounded-xl text-xs sm:text-sm glass-panel text-[var(--text-primary)]"
                   />
                   <button
                     type="button"
+                    title={`Add to ${section.label}`}
+                    aria-label={`Add to ${section.label}`}
                     onClick={() => handleAddCatalogItem(section.key)}
-                    className="btn-glass-primary h-10 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    className="btn-glass-primary w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0 cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{bn ? 'যোগ' : 'Add'}</span>
+                    <Plus className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -1353,7 +1486,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </a>
                 ) : '—'}
               </p>
-              <p><strong>Student:</strong> {inspectTuition.studentName || '—'} ({inspectTuition.studentGender || '—'})</p>
+              <p>
+                <strong>Student:</strong> {inspectTuition.studentName || '—'} (
+                {inspectTuition.studentGender === 'male'
+                  ? 'Male'
+                  : inspectTuition.studentGender === 'female'
+                  ? 'Female'
+                  : inspectTuition.studentGender === 'other'
+                  ? 'Both'
+                  : '—'}
+                )
+              </p>
               <p><strong>Students #:</strong> {inspectTuition.numberOfStudents ?? 1}</p>
               <p><strong>School:</strong> {inspectTuition.studentSchool || '—'}</p>
               <p><strong>Subjects:</strong> {inspectTuition.subjects.join(', ')}</p>
@@ -1364,7 +1507,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <strong>Salary:</strong> {formatCurrencyBDT(inspectTuition.salary, lang)}
                 {inspectTuition.salaryNegotiable ? ' (Neg.)' : ''}
               </p>
-              <p className="sm:col-span-2"><strong>Landmark:</strong> {inspectTuition.addressHint || '—'}</p>
+              <p className="sm:col-span-2"><strong>Address:</strong> {inspectTuition.addressHint || '—'}</p>
               <p className="sm:col-span-2"><strong>Full Address:</strong> {inspectTuition.fullAddress || '—'}</p>
               {typeof inspectTuition.locationLat === 'number' && typeof inspectTuition.locationLng === 'number' && (
                 <p className="sm:col-span-2 flex flex-wrap items-center gap-2 pt-1">
@@ -1419,20 +1562,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <p className="text-xs font-semibold text-[var(--text-secondary)]">Student ID / Proof</p>
-                <img
-                  src={inspectDoc.doc.studentIdImage}
-                  alt="Student ID document"
-                  className="w-full rounded-xl border border-[var(--border-glass)]"
-                />
+                <p className="text-xs font-semibold text-[var(--text-secondary)]">Student ID Card or Any Proof</p>
+                {inspectDoc.doc.studentIdImage ? (
+                  <img
+                    src={inspectDoc.doc.studentIdImage}
+                    alt="Student ID Card or Any Proof"
+                    className="w-full rounded-xl border border-[var(--border-glass)]"
+                  />
+                ) : (
+                  <div className="glass-subtle rounded-xl border border-[var(--border-glass)] h-36 flex items-center justify-center text-xs text-[var(--text-muted)]">
+                    Not uploaded
+                  </div>
+                )}
               </div>
               <div className="space-y-1.5">
-                <p className="text-xs font-semibold text-[var(--text-secondary)]">NID Card</p>
-                <img
-                  src={inspectDoc.doc.nidImage}
-                  alt="NID document"
-                  className="w-full rounded-xl border border-[var(--border-glass)]"
-                />
+                <p className="text-xs font-semibold text-[var(--text-secondary)]">NID or Birth Certificate</p>
+                {inspectDoc.doc.nidImage ? (
+                  <img
+                    src={inspectDoc.doc.nidImage}
+                    alt="NID or Birth Certificate"
+                    className="w-full rounded-xl border border-[var(--border-glass)]"
+                  />
+                ) : (
+                  <div className="glass-subtle rounded-xl border border-[var(--border-glass)] h-36 flex items-center justify-center text-xs text-[var(--text-muted)]">
+                    Not uploaded
+                  </div>
+                )}
               </div>
             </div>
           </div>

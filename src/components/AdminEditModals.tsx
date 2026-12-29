@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { Save, X } from 'lucide-react';
 import {
   ApplicationStatus,
   Gender,
@@ -318,16 +318,20 @@ export const AdminEditTutorModal: React.FC<EditTutorModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="btn-glass-3d px-4 py-2 rounded-xl text-xs sm:text-sm font-medium cursor-pointer"
+            title="Cancel"
+            aria-label="Cancel"
+            className="btn-glass-3d w-10 h-10 rounded-xl inline-flex items-center justify-center cursor-pointer"
           >
-            {bn ? 'বাতিল' : 'Cancel'}
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="btn-glass-primary px-5 py-2 rounded-xl text-xs sm:text-sm font-medium cursor-pointer disabled:opacity-60"
+            title="Save changes"
+            aria-label="Save changes"
+            className="btn-glass-primary w-10 h-10 rounded-xl inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
           >
-            {saving ? '...' : bn ? 'সংরক্ষণ করুন' : 'Save Changes'}
+            <Save className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </form>
@@ -590,9 +594,9 @@ export const AdminEditTuitionModal: React.FC<EditTuitionModalProps> = ({
               onChange={(e) => setStudentGender(e.target.value as StudentGender)}
               className="w-full min-h-[42px] px-3 py-2 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
             >
-              <option value="male">{bn ? 'ছাত্র' : 'Boy'}</option>
-              <option value="female">{bn ? 'ছাত্রী' : 'Girl'}</option>
-              <option value="other">{bn ? 'অন্যান্য' : 'Other'}</option>
+              <option value="male">{bn ? 'পুরুষ (Male)' : 'Male'}</option>
+              <option value="female">{bn ? 'মহিলা (Female)' : 'Female'}</option>
+              <option value="other">{bn ? 'উভয় (Both)' : 'Both'}</option>
             </select>
           </div>
           <div className="space-y-1">
@@ -690,7 +694,7 @@ export const AdminEditTuitionModal: React.FC<EditTuitionModalProps> = ({
           </div>
           <div className="space-y-1 sm:col-span-2">
             <label className="text-xs font-medium text-[var(--text-primary)]">
-              {bn ? 'লোকেশন ইঙ্গিত' : 'Landmark'}
+              {bn ? 'ঠিকানা' : 'Address'}
             </label>
             <input
               type="text"
@@ -748,16 +752,20 @@ export const AdminEditTuitionModal: React.FC<EditTuitionModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="btn-glass-3d px-4 py-2 rounded-xl text-xs sm:text-sm font-medium cursor-pointer"
+            title="Cancel"
+            aria-label="Cancel"
+            className="btn-glass-3d w-10 h-10 rounded-xl inline-flex items-center justify-center cursor-pointer"
           >
-            {bn ? 'বাতিল' : 'Cancel'}
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="btn-glass-primary px-5 py-2 rounded-xl text-xs sm:text-sm font-medium cursor-pointer disabled:opacity-60"
+            title="Save changes"
+            aria-label="Save changes"
+            className="btn-glass-primary w-10 h-10 rounded-xl inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
           >
-            {saving ? '...' : bn ? 'সংরক্ষণ করুন' : 'Save Changes'}
+            <Save className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </form>
@@ -925,16 +933,20 @@ export const AdminEditAppModal: React.FC<EditAppModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="btn-glass-3d px-4 py-2 rounded-xl text-xs sm:text-sm font-medium cursor-pointer"
+            title="Cancel"
+            aria-label="Cancel"
+            className="btn-glass-3d w-10 h-10 rounded-xl inline-flex items-center justify-center cursor-pointer"
           >
-            {bn ? 'বাতিল' : 'Cancel'}
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="btn-glass-primary px-5 py-2 rounded-xl text-xs sm:text-sm font-medium cursor-pointer disabled:opacity-60"
+            title="Save changes"
+            aria-label="Save changes"
+            className="btn-glass-primary w-10 h-10 rounded-xl inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
           >
-            {saving ? '...' : bn ? 'সংরক্ষণ করুন' : 'Save Changes'}
+            <Save className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </form>

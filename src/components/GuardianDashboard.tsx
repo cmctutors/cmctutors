@@ -11,6 +11,7 @@ import {
   Pencil,
   PhoneCall,
   Trash2,
+  User,
   X,
 } from 'lucide-react';
 import {
@@ -107,7 +108,10 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
   const subjectOptions = catalog?.subjects ?? SUBJECT_OPTIONS;
   const [tab, setTab] = useState<'post' | 'status' | 'notifications'>('post');
   const [editingPost, setEditingPost] = useState<GuardianTuitionRecord | null>(null);
-  const [profileApp, setProfileApp] = useState<TuitionApplication | null>(null);
+  const [profileAppId, setProfileAppId] = useState<string | null>(null);
+  const [appFilter, setAppFilter] = useState<'all' | 'pending' | 'accepted' | 'declined'>('all');
+  const [actionError, setActionError] = useState<string | null>(null);
+  const profileApp = applications.find((a) => a.id === profileAppId) ?? null;
 
   // Full Tuition Post Form State
   const [guardianName, setGuardianName] = useState(guardianSession?.name ?? '');
@@ -149,13 +153,13 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
   }, [userLocation, editingPost, capturedLoc]);
 
   useEffect(() => {
-    if (!profileApp) return;
+    if (!profileAppId) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setProfileApp(null);
+      if (e.key === 'Escape') setProfileAppId(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [profileApp]);
+  }, [profileAppId]);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -333,13 +337,32 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
 
   const handleDecision = async (app: TuitionApplication, decision: 'accepted' | 'declined') => {
     setActionBusyId(app.id);
+    setActionError(null);
     try {
       await onRespondApp(app, decision);
-      setProfileApp((curr) => (curr && curr.id === app.id ? null : curr));
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Could not update application. Please try again.';
+      const clean = msg.startsWith('{')
+        ? 'Could not save decision to Firebase. Please retry.'
+        : msg;
+      setActionError(clean);
     } finally {
       setActionBusyId(null);
     }
   };
+
+  const handleDeletePostSafe = async (id: string, phoneKey: string) => {
+    setActionError(null);
+    try {
+      await onDeleteTuition(id, phoneKey);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not delete tuition.');
+    }
+  };
+
+  const filteredApplications =
+    appFilter === 'all' ? applications : applications.filter((a) => a.status === appFilter);
 
   const activeMapsUrl = buildGoogleMapsUrl(capturedLoc?.lat, capturedLoc?.lng);
 
@@ -424,8 +447,25 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
           </div>
 
           {successMsg && (
-            <div className="glass-panel rounded-2xl px-4 py-3.5 text-sm text-[var(--accent)] font-medium">
+            <div className="glass-panel rounded-2xl px-4 py-3 text-sm text-[var(--accent)] font-medium">
               {successMsg}
+            </div>
+          )}
+
+          {actionError && (
+            <div
+              role="alert"
+              className="rounded-2xl px-4 py-3 text-xs sm:text-sm text-red-900 bg-red-50/90 border border-red-300/70 flex items-center justify-between gap-2"
+            >
+              <span className="min-w-0">{actionError}</span>
+              <button
+                type="button"
+                onClick={() => setActionError(null)}
+                aria-label="Dismiss error"
+                className="shrink-0 text-red-800 hover:text-red-950 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           )}
 
@@ -576,9 +616,9 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                     onChange={(e) => setStudentGender(e.target.value as StudentGender)}
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
                   >
-                    <option value="male">{bn ? 'ছাত্র (Boy)' : 'Boy'}</option>
-                    <option value="female">{bn ? 'ছাত্রী (Girl)' : 'Girl'}</option>
-                    <option value="other">{bn ? 'অন্যান্য' : 'Other'}</option>
+                    <option value="male">{bn ? 'ছেলে (Male)' : 'Male'}</option>
+                    <option value="female">{bn ? 'মেয়ে (Female)' : 'Female'}</option>
+                    <option value="other">{bn ? 'উভয় (Both)' : 'Both'}</option>
                   </select>
                 </div>
 
@@ -654,7 +694,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                     type="text"
                     value={addressHint}
                     onChange={(e) => setAddressHint(e.target.value)}
-                    placeholder={bn ? 'যেমন: রোড ৩, মসজিদের পাশে' : 'Road 3, near mosque'}
+                    placeholder={bn ? 'বাসা, রোড বা এলাকার ঠিকানা' : 'House, road or area address'}
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
                   />
                 </div>
@@ -952,7 +992,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => onDeleteTuition(job.id, job.guardianPhoneKey)}
+                              onClick={() => void handleDeletePostSafe(job.id, job.guardianPhoneKey)}
                               className="btn-glass-danger min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -974,17 +1014,33 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
 
               {/* Applications Received */}
               <section className="space-y-3">
-                <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
-                  {bn
-                    ? `প্রাপ্ত টিউটর আবেদনসমূহ (${applications.length})`
-                    : `Tutor Applications Received (${applications.length})`}
-                </h2>
-                {applications.length === 0 ? (
-                  <div className="glass-panel rounded-2xl p-8 text-center text-sm text-[var(--text-secondary)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-lg sm:text-xl font-bold text-[var(--text-primary)]">
+                    Tutor Applications ({applications.length})
+                  </h2>
+                  <div className="inline-flex items-center gap-1 p-1 rounded-xl glass-subtle">
+                    {(['all', 'pending', 'accepted', 'declined'] as const).map((statusKey) => (
+                      <button
+                        key={statusKey}
+                        type="button"
+                        onClick={() => setAppFilter(statusKey)}
+                        className={`h-7 px-2.5 rounded-lg text-[11px] font-medium capitalize cursor-pointer ${
+                          appFilter === statusKey
+                            ? 'btn-glass-primary'
+                            : 'text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {statusKey}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {filteredApplications.length === 0 ? (
+                  <div className="glass-panel rounded-2xl p-6 text-center text-sm text-[var(--text-secondary)]">
                     {t.guardianDash.noRequests}
                   </div>
                 ) : (
-                  applications.map((app) => {
+                  filteredApplications.map((app) => {
                     const isAccepted = app.status === 'accepted';
                     const contactExpired = isContactWindowExpired(app, nowMs);
                     const remainingMs =
@@ -1003,12 +1059,18 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                       >
                         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                           <div className="flex items-start gap-4">
-                            <img
-                              src={app.tutorPhotoUrl}
-                              alt={app.tutorName}
-                              referrerPolicy="no-referrer"
-                              className="w-16 h-16 rounded-2xl object-cover object-top shrink-0 border border-[var(--border-glass)]"
-                            />
+                            {app.tutorPhotoUrl ? (
+                              <img
+                                src={app.tutorPhotoUrl}
+                                alt={app.tutorName}
+                                referrerPolicy="no-referrer"
+                                className="w-16 h-16 rounded-2xl object-cover object-top shrink-0 border border-[var(--border-glass)]"
+                              />
+                            ) : (
+                              <div className="w-16 h-16 rounded-2xl glass-subtle border border-[var(--border-glass)] flex items-center justify-center text-[var(--text-muted)] shrink-0">
+                                <User className="w-7 h-7" aria-hidden="true" />
+                              </div>
+                            )}
                             <div className="space-y-1 min-w-0">
                               <p className="text-xs text-[var(--accent)] font-medium">
                                 {app.tuitionTitle}
@@ -1048,7 +1110,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                             </span>
                             <button
                               type="button"
-                              onClick={() => setProfileApp(app)}
+                              onClick={() => setProfileAppId(app.id)}
                               className="btn-glass-3d inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
                             >
                               <Eye className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1087,8 +1149,15 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                                 disabled={actionBusyId === app.id}
                                 onClick={async () => {
                                   setActionBusyId(app.id);
+                                  setActionError(null);
                                   try {
                                     await onConfirmContact(app);
+                                  } catch (err) {
+                                    setActionError(
+                                      err instanceof Error
+                                        ? 'Could not confirm contact.'
+                                        : 'Update failed.'
+                                    );
                                   } finally {
                                     setActionBusyId(null);
                                   }
@@ -1128,6 +1197,10 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                                 </a>
                               )}
                             </div>
+                          ) : isAccepted ? (
+                            <p className="text-xs font-medium text-[var(--accent)]">
+                              Accepted — tutor mobile pending
+                            </p>
                           ) : (
                             <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
                               <Lock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1140,20 +1213,24 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                               <button
                                 type="button"
                                 disabled={actionBusyId === app.id}
-                                onClick={() => handleDecision(app, 'accepted')}
+                                onClick={() => void handleDecision(app, 'accepted')}
                                 className="btn-glass-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60 cursor-pointer"
                               >
                                 <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>{t.guardianDash.acceptBtn}</span>
+                                <span>
+                                  {actionBusyId === app.id ? '...' : t.guardianDash.acceptBtn}
+                                </span>
                               </button>
                               <button
                                 type="button"
                                 disabled={actionBusyId === app.id}
-                                onClick={() => handleDecision(app, 'declined')}
+                                onClick={() => void handleDecision(app, 'declined')}
                                 className="btn-glass-danger inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60 cursor-pointer"
                               >
                                 <X className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>{t.guardianDash.declineBtn}</span>
+                                <span>
+                                  {actionBusyId === app.id ? '...' : t.guardianDash.declineBtn}
+                                </span>
                               </button>
                             </div>
                           )}
@@ -1218,7 +1295,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                       {relatedApp && (
                         <button
                           type="button"
-                          onClick={() => setProfileApp(relatedApp)}
+                          onClick={() => setProfileAppId(relatedApp.id)}
                           className="btn-glass-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer self-start sm:self-center"
                         >
                           <Eye className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1239,13 +1316,13 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
               role="dialog"
               aria-modal="true"
               onClick={(e) => {
-                if (e.target === e.currentTarget) setProfileApp(null);
+                if (e.target === e.currentTarget) setProfileAppId(null);
               }}
             >
               <div className="glass-panel-strong w-full max-w-lg rounded-3xl p-5 sm:p-7 space-y-5 relative max-h-[92dvh] overflow-y-auto overscroll-contain">
                 <button
                   type="button"
-                  onClick={() => setProfileApp(null)}
+                  onClick={() => setProfileAppId(null)}
                   aria-label="Close applicant profile"
                   className="btn-glass-3d absolute top-4 right-4 w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer"
                 >
@@ -1253,12 +1330,18 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                 </button>
 
                 <div className="flex items-start gap-4 pr-8">
-                  <img
-                    src={profileApp.tutorPhotoUrl}
-                    alt={profileApp.tutorName}
-                    referrerPolicy="no-referrer"
-                    className="w-20 h-20 rounded-2xl object-cover object-top shrink-0 border border-[var(--border-glass)]"
-                  />
+                  {profileApp.tutorPhotoUrl ? (
+                    <img
+                      src={profileApp.tutorPhotoUrl}
+                      alt={profileApp.tutorName}
+                      referrerPolicy="no-referrer"
+                      className="w-20 h-20 rounded-2xl object-cover object-top shrink-0 border border-[var(--border-glass)]"
+                    />
+                  ) : (
+                    <div className="w-20 h-20 rounded-2xl glass-subtle border border-[var(--border-glass)] flex items-center justify-center text-[var(--text-muted)] shrink-0">
+                      <User className="w-9 h-9" aria-hidden="true" />
+                    </div>
+                  )}
                   <div className="space-y-1">
                     <p className="text-xs font-semibold text-[var(--accent)]">
                       {profileApp.tutorVerified
@@ -1359,20 +1442,24 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                     <button
                       type="button"
                       disabled={actionBusyId === profileApp.id}
-                      onClick={() => handleDecision(profileApp, 'accepted')}
+                      onClick={() => void handleDecision(profileApp, 'accepted')}
                       className="btn-glass-primary flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
                     >
                       <Check className="w-4 h-4" aria-hidden="true" />
-                      <span>{t.guardianDash.acceptBtn}</span>
+                      <span>
+                        {actionBusyId === profileApp.id ? '...' : t.guardianDash.acceptBtn}
+                      </span>
                     </button>
                     <button
                       type="button"
                       disabled={actionBusyId === profileApp.id}
-                      onClick={() => handleDecision(profileApp, 'declined')}
+                      onClick={() => void handleDecision(profileApp, 'declined')}
                       className="btn-glass-danger flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
                     >
                       <X className="w-4 h-4" aria-hidden="true" />
-                      <span>{t.guardianDash.declineBtn}</span>
+                      <span>
+                        {actionBusyId === profileApp.id ? '...' : t.guardianDash.declineBtn}
+                      </span>
                     </button>
                   </div>
                 )}

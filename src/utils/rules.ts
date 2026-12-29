@@ -208,15 +208,12 @@ export function validateTutorProfileInput(
       ? 'সঠিক জন্ম সাল দিন (১৯৮০–২০১২)।'
       : 'Enter a valid birth year (1980–2012).';
   }
-  if (!input.studentIdImage || input.studentIdImage.length < 20) {
+  const hasStudentId = Boolean(input.studentIdImage && input.studentIdImage.length >= 20);
+  const hasNid = Boolean(input.nidImage && input.nidImage.length >= 20);
+  if (!hasStudentId && !hasNid) {
     errors.studentIdImage = bn
-      ? 'সিএমসি স্টুডেন্ট আইডি কার্ড অথবা প্রমাণপত্র আপলোড করা বাধ্যতামূলক।'
-      : 'Student ID card or university proof upload is mandatory.';
-  }
-  if (!input.nidImage || input.nidImage.length < 20) {
-    errors.nidImage = bn
-      ? 'এনআইডি কার্ড আপলোড করা বাধ্যতামূলক।'
-      : 'NID card upload is mandatory.';
+      ? 'Student ID Card / Any Proof অথবা NID / Birth Certificate আপলোড করুন।'
+      : 'Upload either Student ID Card / Any Proof or NID / Birth Certificate.';
   }
 
   return { valid: Object.keys(errors).length === 0, errors };

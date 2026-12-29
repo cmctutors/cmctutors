@@ -496,7 +496,7 @@ export async function saveTutorProfileAndDocs(params: {
   locationUpdatedAtMs?: number;
 }): Promise<void> {
   const { uid } = params;
-  const hasDocs = params.studentIdImage.length >= 20 && params.nidImage.length >= 20;
+  const hasDocs = params.studentIdImage.length >= 20 || params.nidImage.length >= 20;
   const tutorPatch: Record<string, unknown> = {
     name: params.name.trim().slice(0, 100),
     year: params.year.slice(0, 40),
@@ -796,6 +796,51 @@ export async function updateTuitionPost(
   }
 }
 
+async function applyUpdatesResiliently(
+  ops: Array<{ ref: DocumentReference; data: Record<string, unknown> }>,
+  primaryIndex: number,
+  errorPath: string
+): Promise<void> {
+  if (ops.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const op of ops) {
+      batch.update(op.ref, op.data);
+    }
+    await batch.commit();
+    return;
+  } catch (batchErr) {
+    console.warn(`Batch update fallback for ${errorPath}:`, batchErr);
+  }
+  const results = await Promise.allSettled(ops.map((op) => updateDoc(op.ref, op.data)));
+  const primary = results[primaryIndex];
+  if (primary && primary.status === 'rejected') {
+    handleFirestoreError(primary.reason, OperationType.UPDATE, errorPath);
+  }
+}
+
+async function applyDeletesResiliently(
+  refs: DocumentReference[],
+  errorPath: string
+): Promise<void> {
+  if (refs.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const ref of refs) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+    return;
+  } catch (batchErr) {
+    console.warn(`Batch delete fallback for ${errorPath}:`, batchErr);
+  }
+  const results = await Promise.allSettled(refs.map((ref) => deleteDoc(ref)));
+  const anyOk = results.some((r) => r.status === 'fulfilled');
+  if (!anyOk && results[0]?.status === 'rejected') {
+    handleFirestoreError(results[0].reason, OperationType.DELETE, errorPath);
+  }
+}
+
 export async function updateTuitionStatus(
   tuitionId: string,
   guardianPhoneKey: string,
@@ -810,14 +855,16 @@ export async function updateTuitionStatus(
     patch.contactWindowUntilMs = 0;
     patch.contactConfirmed = false;
   }
-  try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'tuitions', tuitionId), patch);
-    batch.update(doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', tuitionId), patch);
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `tuitions/${tuitionId}`);
+  const ops: Array<{ ref: DocumentReference; data: Record<string, unknown> }> = [
+    { ref: doc(db, 'tuitions', tuitionId), data: patch },
+  ];
+  if (guardianPhoneKey) {
+    ops.push({
+      ref: doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', tuitionId),
+      data: patch,
+    });
   }
+  await applyUpdatesResiliently(ops, 0, `tuitions/${tuitionId}`);
 }
 
 export async function fetchGuardianTuitionForAdmin(
@@ -856,16 +903,11 @@ export async function deleteTuitionPost(
   tuitionId: string,
   guardianPhoneKey?: string
 ): Promise<void> {
-  try {
-    const batch = writeBatch(db);
-    batch.delete(doc(db, 'tuitions', tuitionId));
-    if (guardianPhoneKey) {
-      batch.delete(doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', tuitionId));
-    }
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `tuitions/${tuitionId}`);
+  const refs: DocumentReference[] = [doc(db, 'tuitions', tuitionId)];
+  if (guardianPhoneKey) {
+    refs.push(doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', tuitionId));
   }
+  await applyDeletesResiliently(refs, `tuitions/${tuitionId}`);
 }
 
 export async function submitTuitionApplication(params: {
@@ -1071,6 +1113,17 @@ export async function fetchAllApplicationsAdmin(): Promise<TuitionApplication[]>
   }
 }
 
+export interface RespondApplicationResult {
+  status: Extract<ApplicationStatus, 'accepted' | 'declined'>;
+  tutorPhoneShared: string;
+  guardianPhoneShared: string;
+  guardianAddressShared: string;
+  guardianNameShared?: string;
+  acceptedAtMs: number;
+  contactWindowUntilMs: number;
+  contactConfirmed: boolean;
+}
+
 export async function respondToApplication(
   application: TuitionApplication,
   decision: Extract<ApplicationStatus, 'accepted' | 'declined'>,
@@ -1081,136 +1134,165 @@ export async function respondToApplication(
     lat?: number;
     lng?: number;
   }
-): Promise<void> {
+): Promise<RespondApplicationResult> {
   const gKey = application.guardianPhoneKey;
-  try {
-    let gPhone = guardianContact?.phone ?? '';
-    let gAddress = guardianContact?.fullAddress ?? '';
-    let gName = guardianContact?.guardianName ?? '';
-    let gLat = guardianContact?.lat;
-    let gLng = guardianContact?.lng;
-    let tPhone = '';
+  let gPhone = guardianContact?.phone ? normalizeBdPhone(guardianContact.phone) : '';
+  let gAddress = guardianContact?.fullAddress ?? '';
+  let gName = guardianContact?.guardianName ?? '';
+  let gLat = guardianContact?.lat;
+  let gLng = guardianContact?.lng;
+  let tPhone = '';
 
-    if (decision === 'accepted') {
-      const lookups: Promise<void>[] = [];
-      if (!gPhone || gLat === undefined) {
-        lookups.push(
-          getDoc(doc(db, 'guardian_tuitions', gKey, 'posts', application.tuitionId)).then(
-            (postSnap) => {
-              if (postSnap.exists()) {
-                const postData = postSnap.data() as GuardianTuitionRecord;
-                gPhone = gPhone || postData.guardianPhone;
-                gAddress = gAddress || postData.fullAddress;
-                gName = gName || postData.guardianName || '';
-                if (gLat === undefined && typeof postData.locationLat === 'number') {
-                  gLat = postData.locationLat;
-                }
-                if (gLng === undefined && typeof postData.locationLng === 'number') {
-                  gLng = postData.locationLng;
-                }
-              }
-            }
-          )
-        );
-      }
-      // Reveal the tutor's registered mobile number ONLY upon acceptance
+  if (decision === 'accepted') {
+    const lookups: Promise<void>[] = [];
+    if (!gPhone || !gAddress || gLat === undefined) {
       lookups.push(
-        getDoc(doc(db, 'tutor_documents', application.tutorId))
-          .then((docSnap) => {
-            if (docSnap.exists()) {
-              const docData = docSnap.data() as TutorDocument;
-              tPhone = normalizeBdPhone(docData.phone ?? '').slice(0, 32);
+        getDoc(doc(db, 'guardian_tuitions', gKey, 'posts', application.tuitionId))
+          .then((postSnap) => {
+            if (postSnap.exists()) {
+              const postData = postSnap.data() as GuardianTuitionRecord;
+              gPhone = gPhone || normalizeBdPhone(postData.guardianPhone ?? '');
+              gAddress = gAddress || postData.fullAddress || '';
+              gName = gName || postData.guardianName || '';
+              if (gLat === undefined && typeof postData.locationLat === 'number') {
+                gLat = postData.locationLat;
+              }
+              if (gLng === undefined && typeof postData.locationLng === 'number') {
+                gLng = postData.locationLng;
+              }
             }
           })
           .catch(() => undefined)
       );
-      await Promise.all(lookups);
     }
-
-    const nowMs = Date.now();
-    const contactWindowUntilMs = nowMs + COOLDOWN_MS;
-
-    const appUpdate =
-      decision === 'accepted'
-        ? {
-            status: 'accepted' as const,
-            tutorPhoneShared: tPhone,
-            guardianPhoneShared: gPhone.slice(0, 32),
-            guardianAddressShared: gAddress.slice(0, 240),
-            ...(gName ? { guardianNameShared: gName.slice(0, 100) } : {}),
-            ...(typeof gLat === 'number' && Number.isFinite(gLat) ? { guardianLatShared: gLat } : {}),
-            ...(typeof gLng === 'number' && Number.isFinite(gLng) ? { guardianLngShared: gLng } : {}),
-            acceptedAtMs: nowMs,
-            contactWindowUntilMs,
-            contactConfirmed: false,
-            updatedAt: serverTimestamp(),
+    // Reveal the tutor's registered mobile number ONLY upon acceptance
+    lookups.push(
+      getDoc(doc(db, 'tutor_documents', application.tutorId))
+        .then((docSnap) => {
+          if (docSnap.exists()) {
+            const docData = docSnap.data() as TutorDocument;
+            tPhone = normalizeBdPhone(docData.phone ?? '').slice(0, 32);
           }
-        : {
-            status: 'declined' as const,
-            tutorPhoneShared: '',
-            guardianPhoneShared: '',
-            guardianAddressShared: '',
-            acceptedAtMs: 0,
-            contactWindowUntilMs: 0,
-            contactConfirmed: false,
-            updatedAt: serverTimestamp(),
-          };
+        })
+        .catch(() => undefined)
+    );
+    await Promise.all(lookups);
+  }
 
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'applications', application.id), appUpdate);
-    batch.update(doc(db, 'tutor_applications', application.tutorId, 'items', application.id), appUpdate);
-    batch.update(doc(db, 'guardian_applications', gKey, 'items', application.id), appUpdate);
+  const nowMs = Date.now();
+  const contactWindowUntilMs = nowMs + COOLDOWN_MS;
+  const safeLat =
+    typeof gLat === 'number' && Number.isFinite(gLat) && gLat >= -90 && gLat <= 90
+      ? gLat
+      : undefined;
+  const safeLng =
+    typeof gLng === 'number' && Number.isFinite(gLng) && gLng >= -180 && gLng <= 180
+      ? gLng
+      : undefined;
 
-    if (decision === 'accepted') {
-      const tuitionMatchPatch = {
-        status: 'matched' as const,
-        acceptedTutorId: application.tutorId,
-        contactWindowUntilMs,
-        contactConfirmed: false,
-        updatedAt: serverTimestamp(),
-      };
-      batch.update(doc(db, 'tuitions', application.tuitionId), tuitionMatchPatch);
-      batch.update(
-        doc(db, 'guardian_tuitions', gKey, 'posts', application.tuitionId),
-        tuitionMatchPatch
-      );
-    } else {
-      // Immediately reset tutor cooldown when declined
-      batch.update(doc(db, 'tutors', application.tutorId), {
+  const safeGuardianPhone = gPhone.slice(0, 32);
+  const safeGuardianAddress = gAddress.slice(0, 240);
+  const safeGuardianName = gName ? gName.slice(0, 100) : '';
+
+  const appUpdate: Record<string, unknown> =
+    decision === 'accepted'
+      ? {
+          status: 'accepted' as const,
+          tutorPhoneShared: tPhone,
+          guardianPhoneShared: safeGuardianPhone,
+          guardianAddressShared: safeGuardianAddress,
+          ...(safeGuardianName ? { guardianNameShared: safeGuardianName } : {}),
+          ...(safeLat !== undefined ? { guardianLatShared: safeLat } : {}),
+          ...(safeLng !== undefined ? { guardianLngShared: safeLng } : {}),
+          acceptedAtMs: nowMs,
+          contactWindowUntilMs,
+          contactConfirmed: false,
+          updatedAt: serverTimestamp(),
+        }
+      : {
+          status: 'declined' as const,
+          tutorPhoneShared: '',
+          guardianPhoneShared: '',
+          guardianAddressShared: '',
+          acceptedAtMs: 0,
+          contactWindowUntilMs: 0,
+          contactConfirmed: false,
+          updatedAt: serverTimestamp(),
+        };
+
+  const ops: Array<{ ref: DocumentReference; data: Record<string, unknown> }> = [
+    // Primary index 0: guardian's own view (must succeed)
+    { ref: doc(db, 'guardian_applications', gKey, 'items', application.id), data: appUpdate },
+    { ref: doc(db, 'tutor_applications', application.tutorId, 'items', application.id), data: appUpdate },
+    { ref: doc(db, 'applications', application.id), data: appUpdate },
+  ];
+
+  if (decision === 'accepted') {
+    const tuitionMatchPatch: Record<string, unknown> = {
+      status: 'matched' as const,
+      acceptedTutorId: application.tutorId,
+      contactWindowUntilMs,
+      contactConfirmed: false,
+      updatedAt: serverTimestamp(),
+    };
+    ops.push({ ref: doc(db, 'tuitions', application.tuitionId), data: tuitionMatchPatch });
+    ops.push({
+      ref: doc(db, 'guardian_tuitions', gKey, 'posts', application.tuitionId),
+      data: tuitionMatchPatch,
+    });
+  } else {
+    ops.push({
+      ref: doc(db, 'tutors', application.tutorId),
+      data: {
         cooldownUntilMs: 0,
         activeApplicationId: '',
         updatedAt: serverTimestamp(),
-      });
-    }
-
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `applications/${application.id}`);
+      },
+    });
   }
+
+  await applyUpdatesResiliently(
+    ops,
+    0,
+    `guardian_applications/${gKey}/items/${application.id}`
+  );
+
+  return {
+    status: decision,
+    tutorPhoneShared: decision === 'accepted' ? tPhone : '',
+    guardianPhoneShared: decision === 'accepted' ? safeGuardianPhone : '',
+    guardianAddressShared: decision === 'accepted' ? safeGuardianAddress : '',
+    ...(decision === 'accepted' && safeGuardianName
+      ? { guardianNameShared: safeGuardianName }
+      : {}),
+    acceptedAtMs: decision === 'accepted' ? nowMs : 0,
+    contactWindowUntilMs: decision === 'accepted' ? contactWindowUntilMs : 0,
+    contactConfirmed: false,
+  };
 }
 
 export async function confirmApplicationContact(application: TuitionApplication): Promise<void> {
   const gKey = application.guardianPhoneKey;
-  const appPatch = {
+  const appPatch: Record<string, unknown> = {
     contactConfirmed: true,
     updatedAt: serverTimestamp(),
   };
-  const tuitionPatch = {
+  const tuitionPatch: Record<string, unknown> = {
     contactConfirmed: true,
     contactWindowUntilMs: 0,
     updatedAt: serverTimestamp(),
   };
-  try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'applications', application.id), appPatch);
-    batch.update(doc(db, 'tutor_applications', application.tutorId, 'items', application.id), appPatch);
-    batch.update(doc(db, 'guardian_applications', gKey, 'items', application.id), appPatch);
-    batch.update(doc(db, 'tuitions', application.tuitionId), tuitionPatch);
-    batch.update(doc(db, 'guardian_tuitions', gKey, 'posts', application.tuitionId), tuitionPatch);
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `applications/${application.id}`);
-  }
+  await applyUpdatesResiliently(
+    [
+      { ref: doc(db, 'guardian_applications', gKey, 'items', application.id), data: appPatch },
+      { ref: doc(db, 'tutor_applications', application.tutorId, 'items', application.id), data: appPatch },
+      { ref: doc(db, 'applications', application.id), data: appPatch },
+      { ref: doc(db, 'tuitions', application.tuitionId), data: tuitionPatch },
+      { ref: doc(db, 'guardian_tuitions', gKey, 'posts', application.tuitionId), data: tuitionPatch },
+    ],
+    0,
+    `applications/${application.id}`
+  );
 }
 
 export async function shareTutorPhoneOnAcceptedApp(
@@ -1218,22 +1300,25 @@ export async function shareTutorPhoneOnAcceptedApp(
   phone: string
 ): Promise<void> {
   const safePhone = normalizeBdPhone(phone).slice(0, 32);
-  const patch = {
+  const patch: Record<string, unknown> = {
     tutorPhoneShared: safePhone,
     updatedAt: serverTimestamp(),
   };
-  try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'applications', application.id), patch);
-    batch.update(doc(db, 'tutor_applications', application.tutorId, 'items', application.id), patch);
-    batch.update(
-      doc(db, 'guardian_applications', application.guardianPhoneKey, 'items', application.id),
-      patch
-    );
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `applications/${application.id}`);
-  }
+  await applyUpdatesResiliently(
+    [
+      {
+        ref: doc(db, 'tutor_applications', application.tutorId, 'items', application.id),
+        data: patch,
+      },
+      {
+        ref: doc(db, 'guardian_applications', application.guardianPhoneKey, 'items', application.id),
+        data: patch,
+      },
+      { ref: doc(db, 'applications', application.id), data: patch },
+    ],
+    0,
+    `applications/${application.id}`
+  );
 }
 
 export async function deleteTutorAdmin(tutorId: string): Promise<void> {
@@ -1301,7 +1386,7 @@ export async function updateApplicationAdmin(
   const safeGuardianPhone = patch.guardianPhoneShared.trim()
     ? normalizeBdPhone(patch.guardianPhoneShared).slice(0, 32)
     : '';
-  const updatePayload = {
+  const updatePayload: Record<string, unknown> = {
     status: patch.status,
     message: patch.message.trim().slice(0, 500),
     tutorPhoneShared: safeTutorPhone,
@@ -1311,40 +1396,53 @@ export async function updateApplicationAdmin(
     updatedAt: serverTimestamp(),
   };
 
-  try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'applications', application.id), updatePayload);
-    batch.update(doc(db, 'tutor_applications', application.tutorId, 'items', application.id), updatePayload);
-    batch.update(
-      doc(db, 'guardian_applications', application.guardianPhoneKey, 'items', application.id),
-      updatePayload
-    );
+  const ops: Array<{ ref: DocumentReference; data: Record<string, unknown> }> = [
+    { ref: doc(db, 'applications', application.id), data: updatePayload },
+    {
+      ref: doc(db, 'tutor_applications', application.tutorId, 'items', application.id),
+      data: updatePayload,
+    },
+    {
+      ref: doc(db, 'guardian_applications', application.guardianPhoneKey, 'items', application.id),
+      data: updatePayload,
+    },
+  ];
 
-    if (patch.status === 'declined') {
-      batch.update(doc(db, 'tutors', application.tutorId), {
+  if (patch.status === 'accepted') {
+    const tuitionMatchPatch: Record<string, unknown> = {
+      status: 'matched' as const,
+      acceptedTutorId: application.tutorId,
+      contactConfirmed: Boolean(patch.contactConfirmed),
+      updatedAt: serverTimestamp(),
+    };
+    ops.push({ ref: doc(db, 'tuitions', application.tuitionId), data: tuitionMatchPatch });
+    ops.push({
+      ref: doc(db, 'guardian_tuitions', application.guardianPhoneKey, 'posts', application.tuitionId),
+      data: tuitionMatchPatch,
+    });
+  } else if (patch.status === 'declined') {
+    ops.push({
+      ref: doc(db, 'tutors', application.tutorId),
+      data: {
         cooldownUntilMs: 0,
         activeApplicationId: '',
         updatedAt: serverTimestamp(),
-      });
-    }
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `applications/${application.id}`);
+      },
+    });
   }
+
+  await applyUpdatesResiliently(ops, 0, `applications/${application.id}`);
 }
 
 export async function deleteApplicationAdmin(application: TuitionApplication): Promise<void> {
-  try {
-    const batch = writeBatch(db);
-    batch.delete(doc(db, 'applications', application.id));
-    batch.delete(doc(db, 'tutor_applications', application.tutorId, 'items', application.id));
-    batch.delete(
-      doc(db, 'guardian_applications', application.guardianPhoneKey, 'items', application.id)
-    );
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `applications/${application.id}`);
-  }
+  await applyDeletesResiliently(
+    [
+      doc(db, 'applications', application.id),
+      doc(db, 'tutor_applications', application.tutorId, 'items', application.id),
+      doc(db, 'guardian_applications', application.guardianPhoneKey, 'items', application.id),
+    ],
+    `applications/${application.id}`
+  );
 }
 
 export async function fetchSiteCatalogWithMeta(): Promise<{ catalog: SiteCatalog; exists: boolean }> {

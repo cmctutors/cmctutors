@@ -395,6 +395,8 @@ function MainApp() {
     ]).then(([posts, apps]) => {
       setGuardianTuitions(posts);
       setGuardianApplications(apps);
+    }).catch((err) => {
+      console.warn('Guardian data load failed:', err);
     });
 
     const unsub = subscribeGuardianNotifications(gKey, (items) => {
@@ -485,7 +487,9 @@ function MainApp() {
   }, [tutorApplications]);
 
   const hasCompleteTutorProfile = Boolean(
-    ownTutorProfile && ownTutorProfile.hasDocuments && ownTutorDoc?.studentIdImage && ownTutorDoc?.nidImage
+    ownTutorProfile &&
+      ownTutorProfile.hasDocuments &&
+      (ownTutorDoc?.studentIdImage || ownTutorDoc?.nidImage)
   );
 
   const openAuthModal = (role: UserRole) => {
@@ -566,8 +570,8 @@ function MainApp() {
       setView('tutor');
       showToast(
         lang === 'bn'
-          ? 'রেজিস্ট্রেশন সফল! আইডি ও এনআইডি আপলোড করুন।'
-          : 'Registered! Upload Student ID & NID first.'
+          ? 'রেজিস্ট্রেশন সফল! Student ID/Proof অথবা NID/Birth Certificate আপলোড করুন।'
+          : 'Registered! Upload Student ID/Proof or NID/Birth Certificate.'
       );
     } catch (err) {
       setAuthError(formatAuthError(err));
@@ -957,7 +961,7 @@ function MainApp() {
     decision: 'accepted' | 'declined'
   ) => {
     const post = guardianTuitions.find((p) => p.id === app.tuitionId);
-    await respondToApplication(
+    const result = await respondToApplication(
       app,
       decision,
       post
@@ -970,25 +974,75 @@ function MainApp() {
           }
         : undefined
     );
+    // Immediately update UI state before background sync finishes
+    setGuardianApplications((prev) =>
+      prev.map((item) => (item.id === app.id ? { ...item, ...result } : item))
+    );
+    if (decision === 'accepted') {
+      setGuardianTuitions((prev) =>
+        prev.map((p) =>
+          p.id === app.tuitionId
+            ? {
+                ...p,
+                status: 'matched',
+                acceptedTutorId: app.tutorId,
+                contactWindowUntilMs: result.contactWindowUntilMs,
+                contactConfirmed: false,
+              }
+            : p
+        )
+      );
+    }
     if (guardianSession) {
-      const [gApps, gPosts] = await Promise.all([
+      Promise.all([
         fetchGuardianApplicationsByPhoneKey(guardianSession.phoneKey),
         fetchGuardianTuitionsByPhoneKey(guardianSession.phoneKey),
-      ]);
-      setGuardianApplications(gApps);
-      setGuardianTuitions(gPosts);
+      ])
+        .then(([gApps, gPosts]) => {
+          setGuardianApplications(gApps);
+          setGuardianTuitions(gPosts);
+        })
+        .catch(() => undefined);
     }
     void loadPublicTuitions();
     setNowMs(Date.now());
     showToast(
       decision === 'accepted'
-        ? lang === 'bn'
-          ? 'একসেপ্ট হয়েছে। উভয়ের নম্বর ও লোকেশন আনলক।'
-          : 'Accepted. Phones & location unlocked.'
-        : lang === 'bn'
-        ? 'ডিক্লাইন হয়েছে। টিউশনটি হাইড হয়েছে।'
-        : 'Declined & hidden from that tutor.'
+        ? result.tutorPhoneShared
+          ? `Accepted! Tutor mobile: ${result.tutorPhoneShared}`
+          : 'Accepted! Tuition matched.'
+        : 'Declined & tutor cooldown reset.'
     );
+  };
+
+  const handleAdminRespondApp = async (
+    app: TuitionApplication,
+    decision: 'accepted' | 'declined'
+  ) => {
+    const result = await respondToApplication(app, decision);
+    setAdminApps((prev) =>
+      prev.map((item) => (item.id === app.id ? { ...item, ...result } : item))
+    );
+    if (decision === 'accepted') {
+      setAdminTuitions((prev) =>
+        prev.map((t) =>
+          t.id === app.tuitionId
+            ? { ...t, status: 'matched', acceptedTutorId: app.tutorId }
+            : t
+        )
+      );
+    }
+    void loadPublicTuitions();
+    showToast(decision === 'accepted' ? 'Application accepted.' : 'Application declined.');
+  };
+
+  const handleAdminConfirmContact = async (app: TuitionApplication) => {
+    await confirmApplicationContact(app);
+    setAdminApps((prev) =>
+      prev.map((item) => (item.id === app.id ? { ...item, contactConfirmed: true } : item))
+    );
+    void loadPublicTuitions();
+    showToast('Contact confirmed.');
   };
 
   const handleConfirmContact = async (app: TuitionApplication) => {
@@ -1182,7 +1236,10 @@ function MainApp() {
             onUpdateTuitionStatus={handleUpdateTuitionStatus}
             onDeleteTuition={handleDeleteTuition}
             onUpdateApplication={handleAdminUpdateApplication}
+            onRespondApplication={handleAdminRespondApp}
+            onConfirmApplicationContact={handleAdminConfirmContact}
             onDeleteApplication={handleAdminDeleteApplication}
+            onRefreshData={loadAdminData}
             onPostTuition={handlePostTuition}
             catalog={catalog}
             onSaveCatalog={async (nextCatalog) => {

@@ -170,48 +170,50 @@ export const AdminDataTools: React.FC<AdminDataToolsProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5">
       {statusMsg && (
-        <div className="glass-panel rounded-xl px-4 py-2.5 text-xs font-medium text-[var(--accent)]">
+        <div className="glass-panel rounded-xl px-3.5 py-2 text-xs font-medium text-[var(--accent)]">
           {statusMsg}
         </div>
       )}
 
       {/* Firebase Controls */}
-      <section className="glass-panel rounded-3xl p-4 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+      <section className="glass-panel rounded-3xl p-4 sm:p-5 space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-            <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+            <h2 className="font-display text-base sm:text-lg font-semibold text-[var(--text-primary)]">
               Firebase
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={busyKey !== null}
+              title="Push all config to Firebase"
+              aria-label="Push all config to Firebase"
               onClick={() => void handlePushAll()}
-              className="btn-glass-primary h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-60"
+              className="btn-glass-primary w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer disabled:opacity-50"
             >
-              <CloudUpload className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{busyKey === 'push' ? '...' : 'Push All'}</span>
+              <CloudUpload className="w-4 h-4" aria-hidden="true" />
             </button>
 
             <button
               type="button"
               disabled={busyKey !== null}
+              title="Export JSON backup"
+              aria-label="Export JSON backup"
               onClick={() => void handleExport()}
-              className="btn-glass-3d h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-60"
+              className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer disabled:opacity-50"
             >
-              <Download className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-              <span>{busyKey === 'export' ? '...' : 'Export JSON'}</span>
+              <Download className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        <div className="rounded-2xl border border-red-300/60 bg-red-50/40 p-3.5 sm:p-4 space-y-3">
-          <div className="flex flex-wrap gap-2">
+        <div className="rounded-2xl border border-red-300/60 bg-red-50/40 p-3 space-y-2.5">
+          <div className="flex flex-wrap gap-1.5">
             {(
               [
                 { key: 'tutors', label: 'Tutors' },
@@ -224,7 +226,7 @@ export const AdminDataTools: React.FC<AdminDataToolsProps> = ({
             ).map((item) => (
               <label
                 key={item.key}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/75 border border-red-200/70 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/75 border border-red-200/70 text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
               >
                 <input
                   type="checkbox"
@@ -237,71 +239,72 @@ export const AdminDataTools: React.FC<AdminDataToolsProps> = ({
             ))}
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="flex items-center gap-2">
             <input
               type="text"
               value={confirmText}
               onChange={(e) => setConfirmText(e.target.value)}
               placeholder="Type DELETE"
-              className="flex-1 h-9 px-3 rounded-xl text-xs font-mono-nums bg-white/85 border border-red-300/70 text-[var(--text-primary)]"
+              className="flex-1 min-w-0 h-9 px-3 rounded-xl text-xs font-mono-nums bg-white/85 border border-red-300/70 text-[var(--text-primary)]"
             />
             <button
               type="button"
               disabled={!confirmReady || busyKey !== null}
+              title="Clear selected Firebase data"
+              aria-label="Clear selected Firebase data"
               onClick={() => void handleClear()}
-              className="btn-glass-danger h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-45"
+              className="btn-glass-danger w-9 h-9 shrink-0 inline-flex items-center justify-center rounded-xl cursor-pointer disabled:opacity-40"
             >
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{busyKey === 'clear' ? '...' : 'Clear Selected'}</span>
+              <Trash2 className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>
       </section>
 
       {/* Accounts + PIN Reset */}
-      <section className="glass-panel rounded-3xl p-4 sm:p-6 space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+      <section className="glass-panel rounded-3xl p-4 sm:p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-            <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+            <h2 className="font-display text-base sm:text-lg font-semibold text-[var(--text-primary)]">
               Accounts ({accounts.length})
             </h2>
           </div>
 
-          <div className="relative w-full sm:w-52">
+          <div className="relative w-36 sm:w-48">
             <Search
-              className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
             />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter..."
-              className="w-full h-8 pl-8 pr-3 rounded-xl text-xs glass-subtle text-[var(--text-primary)]"
+              placeholder="Find..."
+              className="w-full h-8 pl-8 pr-2.5 rounded-xl text-xs glass-subtle text-[var(--text-primary)]"
             />
           </div>
         </div>
 
         {filteredAccounts.length === 0 ? (
-          <p className="text-xs text-[var(--text-muted)] text-center py-5">No accounts</p>
+          <p className="text-xs text-[var(--text-muted)] text-center py-4">No accounts</p>
         ) : (
           <div className="space-y-2 max-h-[55dvh] overflow-y-auto pr-1">
             {filteredAccounts.map((acc) => (
               <article
                 key={`${acc.role}:${acc.phoneKey}`}
-                className="glass-subtle rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                className="glass-subtle rounded-2xl p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
               >
                 <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-[var(--accent)] uppercase">
+                  <p className="text-[10px] font-medium text-[var(--accent)] uppercase">
                     {acc.role}
                   </p>
-                  <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                  <h3 className="text-xs sm:text-sm font-semibold text-[var(--text-primary)] truncate">
                     {acc.name}
                   </h3>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <input
                     type="tel"
                     inputMode="tel"
@@ -313,7 +316,7 @@ export const AdminDataTools: React.FC<AdminDataToolsProps> = ({
                       }))
                     }
                     placeholder="01XXXXXXXXX"
-                    className="w-28 h-8 px-2.5 rounded-lg text-xs font-mono-nums glass-panel text-[var(--text-primary)]"
+                    className="w-28 h-8 px-2 rounded-lg text-xs font-mono-nums glass-panel text-[var(--text-primary)]"
                   />
                   <input
                     type="text"
@@ -327,22 +330,25 @@ export const AdminDataTools: React.FC<AdminDataToolsProps> = ({
                       }))
                     }
                     placeholder="PIN"
-                    className="w-16 h-8 px-2 rounded-lg text-xs font-mono-nums text-center glass-panel text-[var(--text-primary)]"
+                    className="w-14 h-8 px-2 rounded-lg text-xs font-mono-nums text-center glass-panel text-[var(--text-primary)]"
                   />
                   <button
                     type="button"
                     disabled={busyKey !== null}
+                    title={`Set 4-digit PIN for ${acc.name}`}
+                    aria-label={`Set 4-digit PIN for ${acc.name}`}
                     onClick={() => void handleResetPin(acc)}
-                    className="btn-glass-primary h-8 px-2.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-60"
+                    className="btn-glass-primary w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
                   >
-                    {busyKey === `pin:${acc.phoneKey}` ? '...' : 'Set'}
+                    <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                   <button
                     type="button"
                     disabled={busyKey !== null}
-                    onClick={() => void handleDeleteAcc(acc)}
+                    title={`Delete ${acc.name}`}
                     aria-label={`Delete ${acc.name}`}
-                    className="btn-glass-danger h-8 w-8 rounded-lg inline-flex items-center justify-center cursor-pointer disabled:opacity-60"
+                    onClick={() => void handleDeleteAcc(acc)}
+                    className="btn-glass-danger w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>

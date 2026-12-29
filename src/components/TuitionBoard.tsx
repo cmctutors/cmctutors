@@ -172,9 +172,9 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
   };
 
   const formatStudentGender = (g?: string) => {
-    if (g === 'male') return bn ? 'ছাত্র' : 'Boy';
-    if (g === 'female') return bn ? 'ছাত্রী' : 'Girl';
-    if (g === 'other') return bn ? 'অন্যান্য' : 'Other';
+    if (g === 'male') return bn ? 'পুরুষ (Male)' : 'Male';
+    if (g === 'female') return bn ? 'মহিলা (Female)' : 'Female';
+    if (g === 'other') return bn ? 'উভয় (Both)' : 'Both';
     return '';
   };
 

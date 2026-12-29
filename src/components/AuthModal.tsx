@@ -17,7 +17,7 @@ import {
   signOut,
 } from 'firebase/auth';
 import { Gender, Language, UserRole } from '../types';
-import { CMC_COURSES, CMC_SESSIONS, CMC_YEARS, GENERATED_AVATARS } from '../data/seed';
+import { CMC_COURSES, CMC_SESSIONS, CMC_YEARS } from '../data/seed';
 import { isValidBdPhone, normalizeBdPhone } from '../utils/rules';
 import { isValidPin } from '../utils/cryptoAuth';
 import { auth } from '../lib/firebase';
@@ -228,8 +228,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     if (role === 'guardian') {
       await onGuardianRegister({ phone, pin, name });
     } else {
-      const defaultAvatar =
-        gender === 'female' ? GENERATED_AVATARS[1].url : GENERATED_AVATARS[0].url;
       await onTutorRegister({
         phone,
         pin,
@@ -238,7 +236,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         batch,
         course,
         gender,
-        photoUrl: defaultAvatar,
+        photoUrl: '',
       });
     }
     setPin('');
