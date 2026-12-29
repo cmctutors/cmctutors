@@ -870,8 +870,6 @@ function MainApp() {
             searchQuery={searchQuery}
             onClearSearch={() => setSearchQuery('')}
             userLocation={userLocation}
-            locating={locating}
-            onRefreshLocation={() => void refreshLocation(false)}
             preferredAreas={ownTutorProfile?.preferredAreas ?? []}
             preferredSubjects={ownTutorProfile?.subjects ?? []}
             deepLinkTuition={deepLinkTuition}

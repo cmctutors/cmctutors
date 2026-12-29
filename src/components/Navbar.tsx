@@ -59,26 +59,15 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 glass-panel border-x-0 border-t-0">
-      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-2">
-        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             type="button"
             onClick={() => {
               onNavigate('tuitions');
               setSearchOpen(false);
             }}
-            className="font-display text-[15px] sm:text-xl font-bold text-[var(--text-primary)] shrink-0 cursor-pointer whitespace-nowrap rounded-md"
-          >
-            {t.brand}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onNavigate('tuitions');
-              setSearchOpen(false);
-            }}
-            className={`h-8 sm:h-9 px-2 sm:px-3.5 rounded-xl text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-xl text-[12px] sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
               view === 'tuitions' ? 'btn-glass-primary' : 'btn-glass-3d text-[var(--text-primary)]'
             }`}
           >
@@ -88,7 +77,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Search Toggle Button */}
           <button
             type="button"
@@ -115,7 +104,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => onSetLang('bn')}
-              className={`px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-[10px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                 lang === 'bn'
                   ? 'btn-glass-primary'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -126,7 +115,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => onSetLang('en')}
-              className={`px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-[10px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                 lang === 'en'
                   ? 'btn-glass-primary'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -145,7 +134,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   setSearchOpen(false);
                 }}
                 aria-label={bn ? 'প্রোফাইল' : 'Profile'}
-                className={`h-8 sm:h-9 px-2 sm:px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                   isProfileActive ? 'btn-glass-primary' : 'btn-glass-3d'
                 }`}
               >
@@ -160,7 +149,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   setSearchOpen(false);
                 }}
                 aria-label={t.nav.signOut}
-                className="h-8 sm:h-9 px-2 sm:px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 btn-glass-3d whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 btn-glass-3d whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span className="hidden sm:inline">{t.nav.signOut}</span>
@@ -173,7 +162,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 onOpenAuth('tutor');
                 setSearchOpen(false);
               }}
-              className="h-8 sm:h-9 px-2.5 sm:px-4 rounded-xl text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center btn-glass-primary whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-8 sm:h-9 px-3 sm:px-4 rounded-xl text-[12px] sm:text-xs font-medium inline-flex items-center justify-center btn-glass-primary whitespace-nowrap shrink-0 cursor-pointer"
             >
               {bn ? 'লগইন' : 'Login'}
             </button>

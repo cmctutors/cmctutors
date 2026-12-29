@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Clock,
-  Crosshair,
   MapPin,
   RotateCcw,
   School,
@@ -35,8 +34,6 @@ interface TuitionBoardProps {
   searchQuery: string;
   onClearSearch: () => void;
   userLocation: DetectedLocation | null;
-  locating: boolean;
-  onRefreshLocation: () => void;
   preferredAreas?: string[];
   preferredSubjects?: string[];
   deepLinkTuition?: TuitionPost | null;
@@ -58,8 +55,6 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
   searchQuery,
   onClearSearch,
   userLocation,
-  locating,
-  onRefreshLocation,
   preferredAreas = [],
   preferredSubjects = [],
   deepLinkTuition = null,
@@ -203,7 +198,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
           <div className="flex items-start gap-2.5">
             <Clock className="w-5 h-5 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
             <div className="space-y-0.5">
-              <p className="text-sm font-semibold text-amber-950">
+              <p className="text-sm font-medium text-amber-950">
                 {t.tuitionBoard.cooldownTitle}
               </p>
               <p className="text-xs text-amber-900">
@@ -213,7 +208,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
           </div>
           <div className="text-left sm:text-right shrink-0">
             <p className="text-xs text-amber-900">{t.tuitionBoard.cooldownDesc}</p>
-            <p className="font-mono-nums text-2xl font-bold text-amber-950">
+            <p className="font-mono-nums text-2xl font-semibold text-amber-950">
               {formatRemainingTime(cooldown.remainingMs)}
             </p>
           </div>
@@ -284,67 +279,48 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
           </div>
         </div>
 
-        {/* Location chip & Reset row */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {nearestArea && (
-              <button
-                type="button"
-                onClick={() => setArea(area === nearestArea ? '' : nearestArea)}
-                className={`min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                  area === nearestArea
-                    ? 'btn-glass-primary'
-                    : 'btn-glass-3d text-[var(--text-secondary)]'
-                }`}
-              >
-                <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
-                <span>
-                  {nearestArea}
-                  {typeof userLocation?.distanceKm === 'number'
-                    ? ` (${userLocation.distanceKm} km)`
-                    : ''}
-                </span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onRefreshLocation}
-              disabled={locating}
-              className="btn-glass-3d min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-[var(--text-secondary)] cursor-pointer disabled:opacity-60"
-            >
-              <Crosshair className="w-3 h-3 text-[var(--accent)] shrink-0" aria-hidden="true" />
-              <span>
-                {locating
-                  ? bn
-                    ? 'খোঁজা হচ্ছে...'
-                    : 'Locating...'
-                  : nearestArea
-                  ? bn
-                    ? 'লোকেশন আপডেট'
-                    : 'Update GPS'
-                  : bn
-                  ? 'আমার লোকেশন'
-                  : 'Use My Location'}
-              </span>
-            </button>
-          </div>
+        {/* Detected area chip, Reset & Count row (auto-detected location kept without Use My Location button) */}
+        {(nearestArea || hasActiveFilters || filtered.length > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {nearestArea && (
+                <button
+                  type="button"
+                  onClick={() => setArea(area === nearestArea ? '' : nearestArea)}
+                  className={`min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
+                    area === nearestArea
+                      ? 'btn-glass-primary'
+                      : 'btn-glass-3d text-[var(--text-secondary)]'
+                  }`}
+                >
+                  <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>
+                    {nearestArea}
+                    {typeof userLocation?.distanceKm === 'number'
+                      ? ` (${userLocation.distanceKm} km)`
+                      : ''}
+                  </span>
+                </button>
+              )}
+            </div>
 
-          <div className="flex items-center gap-2">
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="btn-glass-3d min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-[var(--accent)] cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
-                <span>{t.tuitionBoard.resetFilters}</span>
-              </button>
-            )}
-            <span className="text-xs font-mono-nums text-[var(--text-muted)]">
-              {filtered.length}
-            </span>
+            <div className="flex items-center gap-2 ml-auto">
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="btn-glass-3d min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-[var(--accent)] cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{t.tuitionBoard.resetFilters}</span>
+                </button>
+              )}
+              <span className="text-xs font-mono-nums text-[var(--text-muted)]">
+                {filtered.length}
+              </span>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Results Grid */}
@@ -378,25 +354,25 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] truncate">
+                    <p className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] truncate">
                       <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
                       <span>{job.area}</span>
                     </p>
                     <div className="flex items-center gap-2 shrink-0">
                       {recommended && (
-                        <span className="text-[11px] font-semibold text-[var(--accent)]">
+                        <span className="text-[11px] font-medium text-[var(--accent)]">
                           {bn ? 'সেরা ম্যাচ' : 'Match'}
                         </span>
                       )}
                       {job.status === 'matched' && (
-                        <span className="text-[11px] font-semibold text-amber-800">
+                        <span className="text-[11px] font-medium text-amber-800">
                           {bn ? 'পুনরায় উন্মুক্ত' : 'Re-opened'}
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <p className="font-display text-base sm:text-lg font-bold text-[var(--text-primary)] leading-snug break-words">
+                  <p className="font-display text-base sm:text-lg font-semibold text-[var(--text-primary)] leading-snug break-words">
                     {job.studentClass} · {job.curriculum}
                     {studentG ? ` (${studentG})` : ''}
                   </p>
@@ -449,7 +425,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                 <div className="pt-3.5 border-t border-[var(--border-glass)] space-y-3">
                   <div className="flex items-end justify-between gap-2">
                     <div>
-                      <p className="font-mono-nums text-base sm:text-lg font-bold text-[var(--text-primary)]">
+                      <p className="font-mono-nums text-base sm:text-lg font-semibold text-[var(--text-primary)]">
                         {formatCurrencyBDT(job.salary, lang)}
                         {job.salaryNegotiable && (
                           <span className="text-xs font-normal text-[var(--text-muted)] ml-1.5">
@@ -467,7 +443,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                     <button
                       type="button"
                       onClick={() => handleOpenDetail(job)}
-                      className="btn-glass-3d flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
+                      className="btn-glass-3d flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
                     >
                       {bn ? 'বিস্তারিত' : 'Details'}
                     </button>
@@ -475,7 +451,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                       type="button"
                       disabled={disabled && isSignedIn && hasCompleteTutorProfile}
                       onClick={() => handleOpenApply(job)}
-                      className={`flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                      className={`flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap cursor-pointer ${
                         alreadyApplied
                           ? 'btn-glass-3d opacity-60 text-[var(--text-muted)] cursor-not-allowed'
                           : cooldown.locked && isSignedIn && hasCompleteTutorProfile
@@ -521,11 +497,11 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
             </button>
 
             <div className="space-y-1 pr-9">
-              <p className="text-xs font-semibold text-[var(--accent)]">
+              <p className="text-xs font-medium text-[var(--accent)]">
                 {selectedTuition.area}
                 {selectedTuition.addressHint ? ` · ${selectedTuition.addressHint}` : ''}
               </p>
-              <h2 id="apply-modal-title" className="font-display text-xl font-bold text-[var(--text-primary)]">
+              <h2 id="apply-modal-title" className="font-display text-xl font-semibold text-[var(--text-primary)]">
                 {detailOnly
                   ? `${selectedTuition.studentClass} · ${selectedTuition.curriculum}`
                   : t.tuitionBoard.modalApplyTitle}
@@ -631,7 +607,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                     hasCompleteTutorProfile
                   }
                   onClick={() => handleOpenApply(selectedTuition)}
-                  className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                  className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-medium disabled:opacity-60 cursor-pointer"
                 >
                   {selectedAlreadyApplied ? t.tuitionBoard.appliedBtn : t.tuitionBoard.applyBtn}
                 </button>
@@ -647,7 +623,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                     setSelectedTuition(null);
                     onGoTutorProfile();
                   }}
-                  className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-semibold cursor-pointer"
+                  className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-medium cursor-pointer"
                 >
                   {t.tuitionBoard.goProfile}
                 </button>
@@ -684,7 +660,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                   type="button"
                   disabled={submitting}
                   onClick={handleConfirmApply}
-                  className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                  className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-medium disabled:opacity-60 cursor-pointer"
                 >
                   {submitting ? '...' : t.tuitionBoard.confirmApply}
                 </button>
