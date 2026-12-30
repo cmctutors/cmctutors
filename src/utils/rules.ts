@@ -195,25 +195,10 @@ export function validateTutorProfileInput(
   if (!input.course.trim()) {
     errors.course = bn ? 'কোর্স নির্বাচন করুন।' : 'Select your course.';
   }
-  if (input.subjects.length === 0) {
-    errors.subjects = bn ? 'অন্তত ১টি পড়ানোর বিষয় নির্বাচন করুন।' : 'Select at least one subject.';
-  }
-  if (input.experience.trim().length < 10) {
-    errors.experience = bn
-      ? 'অন্তত ১০ অক্ষরে আপনার পড়ানোর অভিজ্ঞতা লিখুন।'
-      : 'Describe your teaching experience (min 10 characters).';
-  }
   if (!Number.isFinite(input.birthYear) || input.birthYear < 1980 || input.birthYear > 2012) {
     errors.birthYear = bn
       ? 'সঠিক জন্ম সাল দিন (১৯৮০–২০১২)।'
       : 'Enter a valid birth year (1980–2012).';
-  }
-  const hasStudentId = Boolean(input.studentIdImage && input.studentIdImage.length >= 20);
-  const hasNid = Boolean(input.nidImage && input.nidImage.length >= 20);
-  if (!hasStudentId && !hasNid) {
-    errors.studentIdImage = bn
-      ? 'Student ID Card / Any Proof অথবা NID / Birth Certificate আপলোড করুন।'
-      : 'Upload either Student ID Card / Any Proof or NID / Birth Certificate.';
   }
 
   return { valid: Object.keys(errors).length === 0, errors };

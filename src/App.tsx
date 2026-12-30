@@ -486,11 +486,7 @@ function MainApp() {
     return new Set(tutorApplications.map((a) => a.tuitionId));
   }, [tutorApplications]);
 
-  const hasCompleteTutorProfile = Boolean(
-    ownTutorProfile &&
-      ownTutorProfile.hasDocuments &&
-      (ownTutorDoc?.studentIdImage || ownTutorDoc?.nidImage)
-  );
+  const hasCompleteTutorProfile = Boolean(tutorSession);
 
   const openAuthModal = (role: UserRole) => {
     setAuthError(null);
@@ -567,12 +563,8 @@ function MainApp() {
       sessionStorage.setItem('omega_tutor_session', JSON.stringify(session));
       sessionStorage.setItem('cmc_login_popup_seen', '1');
       setAuthModalOpen(false);
-      setView('tutor');
-      showToast(
-        lang === 'bn'
-          ? 'রেজিস্ট্রেশন সফল! Student ID/Proof অথবা NID/Birth Certificate আপলোড করুন।'
-          : 'Registered! Upload Student ID/Proof or NID/Birth Certificate.'
-      );
+      setView('tuitions');
+      showToast('Registered! You can apply to tuitions right now.');
     } catch (err) {
       setAuthError(formatAuthError(err));
     } finally {
@@ -943,17 +935,25 @@ function MainApp() {
   };
 
   const handleSubmitApplication = async (tuition: TuitionPost, message: string) => {
-    if (!tutorSession || !ownTutorProfile) return;
+    if (!tutorSession) {
+      openAuthModal('tutor');
+      return;
+    }
+    const activeTutor =
+      ownTutorProfile ?? (await fetchOwnTutorProfile(tutorSession.uid).catch(() => null));
+    if (!activeTutor) {
+      throw new Error('Could not load your tutor profile. Please try again.');
+    }
     const { cooldownUntilMs } = await submitTuitionApplication({
       tuition,
-      tutor: ownTutorProfile,
+      tutor: activeTutor,
       message,
     });
     const updatedApps = await fetchTutorApplications(tutorSession.uid);
     setTutorApplications(updatedApps);
-    setOwnTutorProfile({ ...ownTutorProfile, cooldownUntilMs });
+    setOwnTutorProfile({ ...activeTutor, cooldownUntilMs });
     setNowMs(Date.now());
-    showToast(lang === 'bn' ? 'আবেদন পাঠানো হয়েছে।' : 'Application sent.');
+    showToast('Application sent.');
   };
 
   const handleRespondApp = async (

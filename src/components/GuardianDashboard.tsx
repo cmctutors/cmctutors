@@ -1079,24 +1079,11 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                                 {app.tutorName}
                               </h3>
                               <p className="text-xs text-[var(--text-secondary)]">
-                                Chittagong Medical College · {app.tutorYear} ({app.tutorBatch})
+                                Chittagong Medical College
                               </p>
                               <p className="text-xs text-[var(--text-muted)]">
-                                {bn ? 'লিঙ্গ: ' : 'Gender: '}
-                                {app.tutorGender === 'female'
-                                  ? bn
-                                    ? 'মহিলা'
-                                    : 'Female'
-                                  : bn
-                                  ? 'পুরুষ'
-                                  : 'Male'}
+                                Year: {app.tutorYear} · Session: {app.tutorBatch}
                               </p>
-                              {app.tutorExperience && (
-                                <p className="text-xs text-[var(--text-secondary)]">
-                                  {bn ? 'অভিজ্ঞতা: ' : 'Experience: '}
-                                  {app.tutorExperience}
-                                </p>
-                              )}
                             </div>
                           </div>
 
@@ -1118,12 +1105,6 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                             </button>
                           </div>
                         </div>
-
-                        {app.message && (
-                          <p className="text-xs text-[var(--text-secondary)] glass-subtle rounded-xl p-3">
-                            “{app.message}”
-                          </p>
-                        )}
 
                         {isAccepted && !app.contactConfirmed && (
                           <div
@@ -1343,74 +1324,33 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                     </div>
                   )}
                   <div className="space-y-1">
-                    <p className="text-xs font-semibold text-[var(--accent)]">
-                      {profileApp.tutorVerified
-                        ? bn
-                          ? 'ভেরিফায়েড সিএমসি টিউটর'
-                          : 'Verified CMC Tutor'
-                        : bn
-                        ? 'যাচাইয়ের অপেক্ষায়'
-                        : 'Pending Verification'}
-                    </p>
                     <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
                       {profileApp.tutorName}
                     </h2>
                     <p className="text-xs text-[var(--text-secondary)]">
-                      Chittagong Medical College · {profileApp.tutorYear} ({profileApp.tutorBatch})
+                      Chittagong Medical College
                     </p>
                   </div>
                 </div>
 
                 <div className="glass-subtle rounded-2xl p-4 space-y-2 text-xs">
                   <p>
-                    <span className="font-semibold text-[var(--text-primary)]">
-                      {bn ? 'কলেজ: ' : 'College: '}
-                    </span>
+                    <span className="font-semibold text-[var(--text-primary)]">College: </span>
                     <span className="text-[var(--text-secondary)]">
                       Chittagong Medical College
                     </span>
                   </p>
                   <p>
-                    <span className="font-semibold text-[var(--text-primary)]">
-                      {bn ? 'সেশন ও বর্ষ: ' : 'Session & Year: '}
-                    </span>
-                    <span className="text-[var(--text-secondary)]">
-                      {profileApp.tutorBatch} · {profileApp.tutorYear}
-                    </span>
+                    <span className="font-semibold text-[var(--text-primary)]">Year: </span>
+                    <span className="text-[var(--text-secondary)]">{profileApp.tutorYear}</span>
                   </p>
                   <p>
-                    <span className="font-semibold text-[var(--text-primary)]">
-                      {bn ? 'লিঙ্গ: ' : 'Gender: '}
-                    </span>
-                    <span className="text-[var(--text-secondary)]">
-                      {profileApp.tutorGender === 'female'
-                        ? bn
-                          ? 'মহিলা'
-                          : 'Female'
-                        : bn
-                        ? 'পুরুষ'
-                        : 'Male'}
-                    </span>
+                    <span className="font-semibold text-[var(--text-primary)]">Session: </span>
+                    <span className="text-[var(--text-secondary)]">{profileApp.tutorBatch}</span>
                   </p>
-                  <p>
-                    <span className="font-semibold text-[var(--text-primary)]">
-                      {bn ? 'অভিজ্ঞতা: ' : 'Experience: '}
-                    </span>
-                    <span className="text-[var(--text-secondary)]">
-                      {profileApp.tutorExperience || (bn ? 'উল্লেখ নেই' : 'Not provided')}
-                    </span>
-                  </p>
-                  {profileApp.message && (
-                    <p className="pt-2 border-t border-[var(--border-glass)] text-[var(--text-secondary)]">
-                      <span className="font-semibold text-[var(--text-primary)]">
-                        {bn ? 'নোট / বার্তা: ' : 'Note / Message: '}
-                      </span>
-                      “{profileApp.message}”
-                    </p>
-                  )}
                 </div>
 
-                {profileApp.status === 'accepted' && profileApp.tutorPhoneShared && (
+                {profileApp.status === 'accepted' && profileApp.tutorPhoneShared ? (
                   <div className="glass-panel rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <p className="text-[11px] font-semibold text-[var(--accent)]">
@@ -1431,10 +1371,19 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                         className="btn-glass-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
                       >
                         <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{bn ? 'কল করুন' : 'Call'}</span>
+                        <span>Call</span>
                       </a>
                     )}
                   </div>
+                ) : profileApp.status === 'accepted' ? (
+                  <div className="glass-panel rounded-2xl p-4 text-xs font-medium text-[var(--accent)]">
+                    Accepted — tutor mobile pending
+                  </div>
+                ) : (
+                  <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                    <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{t.guardianDash.phoneHiddenNote}</span>
+                  </p>
                 )}
 
                 {profileApp.status === 'pending' && (

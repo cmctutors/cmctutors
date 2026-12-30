@@ -144,43 +144,31 @@ test('validates 4-digit tutor PIN and PBKDF2 hashing', async () => {
   assert.equal(constantTimeEqual(h1, h3), false);
 });
 
-test('requires either Student ID/Proof or NID/Birth Certificate on tutor profile', () => {
-  const base = {
+test('allows saving tutor profile without ID verification docs, experience, or subjects', () => {
+  const minimal = {
     name: 'Mahmud Hasan',
     phone: '01712345678',
     year: '3rd Year',
-    batch: 'CMC-62',
+    batch: '2022-23',
     course: 'MBBS',
-    subjects: ['Biology'],
-    experience: '3 years teaching HSC Science in Chattogram',
+    subjects: [],
+    experience: '',
     birthYear: 2002,
+    studentIdImage: '',
+    nidImage: '',
   };
-  const sampleImg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD';
 
-  const missingDocs = validateTutorProfileInput(
-    { ...base, studentIdImage: '', nidImage: '' },
+  const validMinimal = validateTutorProfileInput(minimal, 'en');
+  assert.equal(validMinimal.valid, true);
+
+  const invalidPhoneAndName = validateTutorProfileInput(
+    { ...minimal, name: 'A', phone: '12345', birthYear: 2020 },
     'en'
   );
-  assert.equal(missingDocs.valid, false);
-  assert.ok(missingDocs.errors.studentIdImage);
-
-  const onlyStudentId = validateTutorProfileInput(
-    { ...base, studentIdImage: sampleImg, nidImage: '' },
-    'en'
-  );
-  assert.equal(onlyStudentId.valid, true);
-
-  const onlyNid = validateTutorProfileInput(
-    { ...base, studentIdImage: '', nidImage: sampleImg },
-    'en'
-  );
-  assert.equal(onlyNid.valid, true);
-
-  const bothDocs = validateTutorProfileInput(
-    { ...base, studentIdImage: sampleImg, nidImage: sampleImg },
-    'bn'
-  );
-  assert.equal(bothDocs.valid, true);
+  assert.equal(invalidPhoneAndName.valid, false);
+  assert.ok(invalidPhoneAndName.errors.name);
+  assert.ok(invalidPhoneAndName.errors.phone);
+  assert.ok(invalidPhoneAndName.errors.birthYear);
 });
 
 test('validates tuition post input boundaries without manual title', () => {

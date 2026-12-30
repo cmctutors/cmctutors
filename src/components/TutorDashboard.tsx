@@ -17,7 +17,7 @@ import {
   CMC_YEARS,
   SUBJECT_OPTIONS,
 } from '../data/seed';
-import { compressImageFile, estimateDataUrlBytes, formatBytes } from '../utils/imageCompress';
+import { compressImageFile } from '../utils/imageCompress';
 import {
   CooldownState,
   formatCurrencyBDT,
@@ -97,8 +97,6 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
   const [experience, setExperience] = useState(tutorProfile?.experience ?? '');
   const [bio, setBio] = useState(tutorProfile?.bio ?? '');
   const [photoUrl, setPhotoUrl] = useState(tutorProfile?.photoUrl ?? '');
-  const [studentIdImage, setStudentIdImage] = useState(tutorDoc?.studentIdImage ?? '');
-  const [nidImage, setNidImage] = useState(tutorDoc?.nidImage ?? '');
 
   const [compressingKey, setCompressingKey] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -127,8 +125,6 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
     if (tutorDoc) {
       setPhone(tutorDoc.phone);
       setBirthYear(tutorDoc.birthYear);
-      setStudentIdImage(tutorDoc.studentIdImage);
-      setNidImage(tutorDoc.nidImage);
     }
   }, [tutorDoc]);
 
@@ -136,26 +132,21 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
     setter(list.includes(item) ? list.filter((x) => x !== item) : list.length < max ? [...list, item] : list);
   };
 
-  const handleImageUpload = async (
-    file: File | undefined,
-    kind: 'avatar' | 'studentId' | 'nid'
-  ) => {
+  const handleImageUpload = async (file: File | undefined) => {
     if (!file) return;
-    setCompressingKey(kind);
-    setErrors((prev) => ({ ...prev, [kind]: '' }));
+    setCompressingKey('avatar');
+    setErrors((prev) => ({ ...prev, avatar: '' }));
     try {
       const result = await compressImageFile(file, {
-        maxWidth: kind === 'avatar' ? 420 : 960,
-        maxHeight: kind === 'avatar' ? 420 : 720,
-        targetMaxBytes: kind === 'avatar' ? 90_000 : 180_000,
+        maxWidth: 420,
+        maxHeight: 420,
+        targetMaxBytes: 90_000,
       });
-      if (kind === 'avatar') setPhotoUrl(result.dataUrl);
-      if (kind === 'studentId') setStudentIdImage(result.dataUrl);
-      if (kind === 'nid') setNidImage(result.dataUrl);
+      setPhotoUrl(result.dataUrl);
     } catch (err) {
       setErrors((prev) => ({
         ...prev,
-        [kind]: err instanceof Error ? err.message : 'Image compression failed.',
+        avatar: err instanceof Error ? err.message : 'Image compression failed.',
       }));
     } finally {
       setCompressingKey(null);
@@ -170,6 +161,9 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
       return;
     }
 
+    const preservedStudentId = tutorDoc?.studentIdImage ?? '';
+    const preservedNid = tutorDoc?.nidImage ?? '';
+
     const validation = validateTutorProfileInput(
       {
         name,
@@ -180,8 +174,8 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
         subjects,
         experience,
         birthYear: Number(birthYear),
-        studentIdImage,
-        nidImage,
+        studentIdImage: preservedStudentId,
+        nidImage: preservedNid,
       },
       lang
     );
@@ -208,8 +202,8 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
         bio,
         photoUrl,
         birthYear: Number(birthYear),
-        studentIdImage,
-        nidImage,
+        studentIdImage: preservedStudentId,
+        nidImage: preservedNid,
         ...(userLocation?.nearestArea
           ? {
               locationNearestArea: userLocation.nearestArea,
@@ -332,10 +326,12 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                     type="file"
                     accept="image/*"
                     className="sr-only"
-                    onChange={(e) => handleImageUpload(e.target.files?.[0], 'avatar')}
+                    onChange={(e) => handleImageUpload(e.target.files?.[0])}
                   />
                 </label>
-                <p className="text-xs text-[var(--text-muted)]">{t.tutorDash.avatarHint}</p>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Optional — shown to guardians when you apply.
+                </p>
               </div>
             </div>
           </div>
@@ -484,7 +480,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
 
             <div className="space-y-2">
               <span className="text-sm font-medium text-[var(--text-primary)] block">
-                {t.tutorDash.subjects} *
+                {t.tutorDash.subjects}
               </span>
               <div className="flex flex-wrap gap-2">
                 {(catalog?.subjects ?? SUBJECT_OPTIONS).map((subj) => {
@@ -535,7 +531,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
 
             <div className="space-y-1.5">
               <label htmlFor="t-exp" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.tutorDash.experience} *
+                {t.tutorDash.experience}
               </label>
               <textarea
                 id="t-exp"
@@ -560,79 +556,6 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                 onChange={(e) => setBio(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               />
-            </div>
-          </div>
-
-          <div className="glass-panel rounded-3xl p-5 sm:p-8 space-y-5">
-            <div className="space-y-1">
-              <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-                {t.tutorDash.docsTitle}
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)]">{t.tutorDash.docsSubtitle}</p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              <div className="glass-subtle rounded-2xl p-4 space-y-3">
-                <p className="text-sm font-medium text-[var(--text-primary)]">
-                  {t.tutorDash.studentIdLabel}
-                </p>
-                {studentIdImage && (
-                  <div className="space-y-1">
-                    <img
-                      src={studentIdImage}
-                      alt="Uploaded Student ID Card or Any Proof"
-                      className="w-full h-36 object-cover rounded-xl border border-[var(--border-glass)]"
-                    />
-                    <p className="text-xs font-mono-nums text-[var(--accent)]">
-                      {t.tutorDash.uploaded} ({formatBytes(estimateDataUrlBytes(studentIdImage))})
-                    </p>
-                  </div>
-                )}
-                <label className="btn-glass-3d min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{compressingKey === 'studentId' ? '...' : t.tutorDash.uploadBtn}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="sr-only"
-                    onChange={(e) => handleImageUpload(e.target.files?.[0], 'studentId')}
-                  />
-                </label>
-                {errors.studentIdImage && (
-                  <p className="text-xs text-red-700">{errors.studentIdImage}</p>
-                )}
-              </div>
-
-              <div className="glass-subtle rounded-2xl p-4 space-y-3">
-                <p className="text-sm font-medium text-[var(--text-primary)]">
-                  {t.tutorDash.nidLabel}
-                </p>
-                {nidImage && (
-                  <div className="space-y-1">
-                    <img
-                      src={nidImage}
-                      alt="Uploaded NID or Birth Certificate"
-                      className="w-full h-36 object-cover rounded-xl border border-[var(--border-glass)]"
-                    />
-                    <p className="text-xs font-mono-nums text-[var(--accent)]">
-                      {t.tutorDash.uploaded} ({formatBytes(estimateDataUrlBytes(nidImage))})
-                    </p>
-                  </div>
-                )}
-                <label className="btn-glass-3d min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{compressingKey === 'nid' ? '...' : t.tutorDash.uploadBtn}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="sr-only"
-                    onChange={(e) => handleImageUpload(e.target.files?.[0], 'nid')}
-                  />
-                </label>
-                {errors.nidImage && (
-                  <p className="text-xs text-red-700">{errors.nidImage}</p>
-                )}
-              </div>
             </div>
           </div>
 

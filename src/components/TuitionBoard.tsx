@@ -624,40 +624,27 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
             ) : !hasCompleteTutorProfile ? (
               <div className="space-y-4">
                 <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                  {t.tuitionBoard.needProfileWarn}
+                  Sign in or create a tutor account to apply immediately. No ID verification required.
                 </p>
                 <button
                   type="button"
                   onClick={() => {
                     setSelectedTuition(null);
-                    onGoTutorProfile();
+                    onRequireAuth();
                   }}
                   className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-medium cursor-pointer"
                 >
-                  {t.tuitionBoard.goProfile}
+                  Sign In / Register
                 </button>
               </div>
             ) : (
               <div className="space-y-4">
                 <p className="flex items-start gap-2 text-xs text-[var(--text-secondary)] glass-subtle rounded-xl p-3.5 leading-relaxed">
                   <ShieldCheck className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" aria-hidden="true" />
-                  <span>{t.tuitionBoard.modalPrivacyNote}</span>
+                  <span>
+                    Your name, photo, year, session &amp; college are shared with the guardian. Mobile numbers unlock automatically only after acceptance.
+                  </span>
                 </p>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="apply-message" className="text-sm font-medium text-[var(--text-primary)]">
-                    {t.tuitionBoard.messageLabel}
-                  </label>
-                  <textarea
-                    id="apply-message"
-                    rows={3}
-                    value={message}
-                    onChange={(e) => setMessage(e.target.value)}
-                    placeholder={t.tuitionBoard.messagePlaceholder}
-                    maxLength={500}
-                    className="w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                  />
-                </div>
 
                 {applyError && (
                   <p className="text-xs text-red-800 bg-red-50/80 border border-red-300/60 rounded-xl px-3 py-2">
@@ -671,7 +658,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                   onClick={handleConfirmApply}
                   className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-medium disabled:opacity-60 cursor-pointer"
                 >
-                  {submitting ? '...' : t.tuitionBoard.confirmApply}
+                  {submitting ? 'Applying...' : 'Confirm Apply'}
                 </button>
               </div>
             )}
