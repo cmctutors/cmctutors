@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
   Check,
   Clock,
@@ -8,6 +9,7 @@ import {
   Eye,
   Lock,
   MapPin,
+  MessageCircle,
   Pencil,
   PhoneCall,
   Trash2,
@@ -42,6 +44,7 @@ import {
   isContactWindowExpired,
   normalizeBdPhone,
   toTelHref,
+  toWhatsAppHref,
   validateTuitionPostInput,
 } from '../utils/rules';
 import {
@@ -1051,6 +1054,18 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                         ? app.contactWindowUntilMs - nowMs
                         : 0;
                     const telHref = toTelHref(app.tutorPhoneShared);
+                    const waHref = toWhatsAppHref(
+                      app.tutorPhoneShared,
+                      `Hello ${app.tutorName}, I approved your tuition application on CMC Tutors.`
+                    );
+                    const hasOtherAccepted =
+                      app.status === 'pending' &&
+                      applications.some(
+                        (other) =>
+                          other.id !== app.id &&
+                          other.tuitionId === app.tuitionId &&
+                          other.status === 'accepted'
+                      );
 
                     return (
                       <article
@@ -1157,9 +1172,16 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                           </p>
                         )}
 
+                        {hasOtherAccepted && (
+                          <div className="rounded-xl px-3.5 py-2 text-xs bg-amber-500/12 text-amber-900 flex items-center gap-2">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Another tutor is already accepted for this tuition.</span>
+                          </div>
+                        )}
+
                         <div className="pt-3 border-t border-[var(--border-glass)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           {isAccepted && app.tutorPhoneShared ? (
-                            <div className="flex flex-wrap items-center gap-3">
+                            <div className="flex flex-wrap items-center gap-2.5">
                               <p className="text-sm font-mono-nums font-semibold text-[var(--accent)]">
                                 {t.guardianDash.tutorSharedPhone}: {app.tutorPhoneShared}
                               </p>
@@ -1175,6 +1197,17 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                                 >
                                   <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" />
                                   <span>{bn ? 'কল করুন' : 'Call'}</span>
+                                </a>
+                              )}
+                              {waHref && (
+                                <a
+                                  href={waHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn-glass-3d inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-emerald-800"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>WhatsApp</span>
                                 </a>
                               )}
                             </div>
@@ -1360,20 +1393,39 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                         {profileApp.tutorPhoneShared}
                       </p>
                     </div>
-                    {toTelHref(profileApp.tutorPhoneShared) && (
-                      <a
-                        href={toTelHref(profileApp.tutorPhoneShared)}
-                        onClick={() => {
-                          if (!profileApp.contactConfirmed) {
-                            void onConfirmContact(profileApp);
-                          }
-                        }}
-                        className="btn-glass-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
-                      >
-                        <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Call</span>
-                      </a>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {toTelHref(profileApp.tutorPhoneShared) && (
+                        <a
+                          href={toTelHref(profileApp.tutorPhoneShared)}
+                          onClick={() => {
+                            if (!profileApp.contactConfirmed) {
+                              void onConfirmContact(profileApp);
+                            }
+                          }}
+                          className="btn-glass-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
+                        >
+                          <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Call</span>
+                        </a>
+                      )}
+                      {toWhatsAppHref(
+                        profileApp.tutorPhoneShared,
+                        `Hello ${profileApp.tutorName}, I approved your tuition application on CMC Tutors.`
+                      ) && (
+                        <a
+                          href={toWhatsAppHref(
+                            profileApp.tutorPhoneShared,
+                            `Hello ${profileApp.tutorName}, I approved your tuition application on CMC Tutors.`
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-glass-3d inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-emerald-800"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>WhatsApp</span>
+                        </a>
+                      )}
+                    </div>
                   </div>
                 ) : profileApp.status === 'accepted' ? (
                   <div className="glass-panel rounded-2xl p-4 text-xs font-medium text-[var(--accent)]">

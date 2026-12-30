@@ -41,7 +41,6 @@ interface TuitionBoardProps {
   deepLinkTuition?: TuitionPost | null;
   onClearDeepLink?: () => void;
   onRequireAuth: () => void;
-  onGoTutorProfile: () => void;
   onSubmitApplication: (tuition: TuitionPost, message: string) => Promise<void>;
 }
 
@@ -63,7 +62,6 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
   deepLinkTuition = null,
   onClearDeepLink,
   onRequireAuth,
-  onGoTutorProfile,
   onSubmitApplication,
 }) => {
   const t = useSiteCopy(lang);
@@ -76,7 +74,6 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
 
   const [selectedTuition, setSelectedTuition] = useState<TuitionPost | null>(null);
   const [detailOnly, setDetailOnly] = useState(false);
-  const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
 
@@ -141,7 +138,6 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
     if (cooldown.locked || appliedTuitionIds.has(job.id)) {
       return;
     }
-    setMessage('');
     setDetailOnly(false);
     setSelectedTuition(job);
   };
@@ -151,10 +147,9 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
     setSubmitting(true);
     setApplyError(null);
     try {
-      await onSubmitApplication(selectedTuition, message);
+      await onSubmitApplication(selectedTuition, '');
       setSelectedTuition(null);
       setDetailOnly(false);
-      setMessage('');
     } catch (err) {
       setApplyError(err instanceof Error ? err.message : 'Failed to apply.');
     } finally {

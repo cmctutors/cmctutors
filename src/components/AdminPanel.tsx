@@ -58,7 +58,10 @@ import {
   SUBJECT_OPTIONS,
 } from '../data/seed';
 import {
+  buildApplicationForwardText,
+  buildApplicationShareUrl,
   buildAutoTuitionTitle,
+  buildTuitionForwardText,
   buildTuitionShareUrl,
   formatCurrencyBDT,
   getTuitionCode,
@@ -85,6 +88,7 @@ import {
 } from './AdminEditModals';
 import { AdminContentEditor } from './AdminContentEditor';
 import { AdminDataTools } from './AdminDataTools';
+import { AdminForwardModal, ForwardTarget } from './AdminForwardModal';
 import { DEFAULT_SITE_CONTENT } from '../i18n/SiteContentContext';
 
 interface AdminPanelProps {
@@ -214,8 +218,66 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [editingTutor, setEditingTutor] = useState<TutorProfile | null>(null);
   const [editingTuition, setEditingTuition] = useState<GuardianTuitionRecord | null>(null);
   const [editingApp, setEditingApp] = useState<TuitionApplication | null>(null);
+  const [forwardTarget, setForwardTarget] = useState<ForwardTarget | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+
+  const openTuitionForward = async (job: TuitionPost) => {
+    const code = getTuitionCode(job);
+    const shareUrl = buildTuitionShareUrl(job.id, code);
+    const defaultMessage = buildTuitionForwardText({
+      id: job.id,
+      tuitionCode: code,
+      studentClass: job.studentClass,
+      area: job.area,
+      subjects: job.subjects,
+      salary: job.salary,
+      daysPerWeek: job.daysPerWeek,
+    });
+    let gPhone = '';
+    if (job.guardianPhoneKey) {
+      const rec = await fetchGuardianTuitionForAdmin(job.guardianPhoneKey, job.id).catch(() => null);
+      gPhone = rec?.guardianPhone ?? '';
+    }
+    setForwardTarget({
+      heading: `Forward #${code}`,
+      defaultPhone: gPhone,
+      defaultMessage,
+      shareUrl,
+    });
+  };
+
+  const openAppForward = async (app: TuitionApplication) => {
+    const shareUrl = buildApplicationShareUrl(app.id, app.guardianPhoneKey);
+    const defaultMessage = buildApplicationForwardText({
+      id: app.id,
+      tuitionCode: app.tuitionCode,
+      guardianPhoneKey: app.guardianPhoneKey,
+      tutorName: app.tutorName,
+      tutorYear: app.tutorYear,
+    });
+    let gPhone = app.guardianPhoneShared || '';
+    if (!gPhone && app.guardianPhoneKey) {
+      const rec = await fetchGuardianTuitionForAdmin(app.guardianPhoneKey, app.tuitionId).catch(() => null);
+      gPhone = rec?.guardianPhone ?? '';
+    }
+    setForwardTarget({
+      heading: `Send Approval Link`,
+      defaultPhone: gPhone,
+      defaultMessage,
+      shareUrl,
+    });
+  };
+
+  const kpiCounts = useMemo(() => {
+    const open = tuitions.filter((j) => j.status === 'open').length;
+    const matched = tuitions.filter((j) => j.status === 'matched').length;
+    const pendingApps = applications.filter((a) => a.status === 'pending').length;
+    const verifiedTutors = tutors.filter(
+      (x) => x.verified || x.verificationStatus === 'approved'
+    ).length;
+    return { open, matched, pendingApps, verifiedTutors };
+  }, [tuitions, applications, tutors]);
 
   // Dynamic Catalog Editor state (Sessions, Areas, Subjects, Classes, Curriculums)
   const [draftCatalog, setDraftCatalog] = useState<SiteCatalog>(activeCatalog);
@@ -615,6 +677,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
       )}
 
+      {/* Compact KPI Summary Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {[
+          { label: 'Open', value: kpiCounts.open, accent: 'text-[var(--accent)]' },
+          { label: 'Matched', value: kpiCounts.matched, accent: 'text-emerald-700' },
+          { label: 'Pending Apps', value: kpiCounts.pendingApps, accent: 'text-amber-700' },
+          { label: 'Verified Tutors', value: kpiCounts.verifiedTutors, accent: 'text-[var(--text-primary)]' },
+        ].map((item) => (
+          <div key={item.label} className="glass-subtle rounded-2xl px-3.5 py-2.5">
+            <p className="text-[11px] font-medium text-[var(--text-muted)]">{item.label}</p>
+            <p className={`font-mono-nums text-lg font-bold ${item.accent}`}>{item.value}</p>
+          </div>
+        ))}
+      </div>
+
       {/* Icon-only shortcut navigation dock */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-center gap-1 p-1 rounded-2xl glass-subtle overflow-x-auto max-w-full">
@@ -836,6 +913,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 )}
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  title="Forward link"
+                  aria-label="Forward link"
+                  onClick={() => void openTuitionForward(job)}
+                  className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl text-[var(--accent)] cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
                 <button
                   type="button"
                   title="Full data"
@@ -1253,6 +1339,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    title="Forward approval link"
+                    aria-label="Forward approval link"
+                    onClick={() => void openAppForward(app)}
+                    className="btn-glass-3d w-9 h-9 inline-flex items-center justify-center rounded-xl text-[var(--accent)] cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                   {onRespondApplication && app.status !== 'accepted' && (
                     <button
                       type="button"
@@ -1621,6 +1716,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           onSave={onUpdateApplication}
         />
       )}
+
+      <AdminForwardModal
+        target={forwardTarget}
+        onClose={() => setForwardTarget(null)}
+      />
     </div>
   );
 };

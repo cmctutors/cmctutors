@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, MapPin, Phone, PhoneCall, ShieldCheck, Upload, User } from 'lucide-react';
+import { Clock, MapPin, MessageCircle, Phone, PhoneCall, ShieldCheck, Upload, User } from 'lucide-react';
 import {
   Gender,
   Language,
@@ -25,6 +25,7 @@ import {
   isContactWindowExpired,
   normalizeBdPhone,
   toTelHref,
+  toWhatsAppHref,
   validateTutorProfileInput,
 } from '../utils/rules';
 import { buildGoogleMapsUrl, DetectedLocation } from '../utils/location';
@@ -711,6 +712,10 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   ? app.contactWindowUntilMs - nowMs
                   : 0;
               const guardianTelHref = toTelHref(app.guardianPhoneShared);
+              const guardianWaHref = toWhatsAppHref(
+                app.guardianPhoneShared,
+                `Hello, I am ${tutorSession?.name || 'a CMC tutor'}. You approved my tuition application on CMC Tutors.`
+              );
               const mapsUrl = buildGoogleMapsUrl(app.guardianLatShared, app.guardianLngShared);
 
               return (
@@ -734,7 +739,14 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                     {isAccepted && !app.tutorPhoneShared && tutorDoc?.phone && (
                       <button
                         type="button"
-                        onClick={() => onSharePhone(app, tutorDoc.phone)}
+                        onClick={() => {
+                          void onSharePhone(app, tutorDoc.phone).catch((err) => {
+                            setErrors({
+                              submit:
+                                err instanceof Error ? err.message : 'Could not share phone.',
+                            });
+                          });
+                        }}
                         className="btn-glass-3d inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
                       >
                         <Phone className="w-3.5 h-3.5" aria-hidden="true" />
@@ -807,6 +819,17 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                             >
                               <MapPin className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
                               <span>{bn ? 'ম্যাপ' : 'Maps'}</span>
+                            </a>
+                          )}
+                          {guardianWaHref && (
+                            <a
+                              href={guardianWaHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-glass-3d inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-emerald-800"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>WhatsApp</span>
                             </a>
                           )}
                           {guardianTelHref && (

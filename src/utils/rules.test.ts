@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   COOLDOWN_MS,
+  buildApplicationForwardText,
   buildApplicationShareUrl,
   buildAutoTuitionTitle,
+  buildTuitionForwardText,
   buildTuitionShareUrl,
   computeAutoVerificationState,
   computeCooldownState,
@@ -25,6 +27,7 @@ import {
   normalizeEmail,
   parseDeepLinkParams,
   toTelHref,
+  toWhatsAppHref,
   validateTuitionPostInput,
   validateTutorProfileInput,
 } from './rules';
@@ -292,6 +295,38 @@ test('builds safe tel: href links from BD phone numbers', () => {
   assert.equal(toTelHref('01712345678'), 'tel:+8801712345678');
   assert.equal(toTelHref('+880 1812-345678'), 'tel:+8801812345678');
   assert.equal(toTelHref('invalid'), '');
+});
+
+test('builds safe WhatsApp links and forward message texts', () => {
+  assert.equal(toWhatsAppHref('01712345678'), 'https://wa.me/8801712345678');
+  assert.equal(
+    toWhatsAppHref('+880 1812-345678', 'Hello CMC'),
+    'https://wa.me/8801812345678?text=Hello%20CMC'
+  );
+  assert.equal(toWhatsAppHref('1234'), '');
+
+  const tuitionText = buildTuitionForwardText({
+    id: 'tuition_123',
+    tuitionCode: 'k4m9p',
+    studentClass: 'HSC 1st Year',
+    area: 'Panchlaish',
+    subjects: ['Biology', 'Chemistry'],
+    salary: 8000,
+    daysPerWeek: 3,
+  });
+  assert.match(tuitionText, /#K4M9P/);
+  assert.match(tuitionText, /https:\/\/cmctutors\.vercel\.app\/\?c=K4M9P/);
+
+  const gKey = 'g_0123456789abcdef0123456789abcdef';
+  const appText = buildApplicationForwardText({
+    id: 'app_42',
+    tuitionCode: 'k4m9p',
+    guardianPhoneKey: gKey,
+    tutorName: 'Mahmud Hasan',
+    tutorYear: '3rd Year',
+  });
+  assert.match(appText, /Mahmud Hasan/);
+  assert.match(appText, /https:\/\/cmctutors\.vercel\.app\/\?app=app_42&g=/);
 });
 
 test('builds and sanitizes shareable tuition and application deep links', () => {

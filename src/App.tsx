@@ -42,7 +42,9 @@ import {
   fetchAllApplicationsAdmin,
   fetchAllTuitionsAdmin,
   fetchAllTutorsAdmin,
+  fetchGuardianApplicationById,
   fetchGuardianApplicationsByPhoneKey,
+  fetchGuardianPhoneForSms,
   fetchGuardianTuitionsByPhoneKey,
   fetchOpenTuitions,
   fetchOwnTutorProfile,
@@ -94,7 +96,9 @@ import { TuitionBoard } from './components/TuitionBoard';
 import { GuardianDashboard } from './components/GuardianDashboard';
 import { TutorDashboard } from './components/TutorDashboard';
 import { AdminPanel } from './components/AdminPanel';
+import { DeepLinkApprovalModal } from './components/DeepLinkApprovalModal';
 import { SiteContentProvider } from './i18n/SiteContentContext';
+import { notifyGuardianNewApplication, notifyTutorAccepted } from './lib/smsClient';
 
 function MainApp() {
   const [view, setView] = useState<AppView>(() => {
@@ -148,7 +152,9 @@ function MainApp() {
       Boolean(sessionStorage.getItem('omega_guardian_session'));
     if (hasSession) return false;
     const deep = parseDeepLinkParams(window.location.search);
-    if (deep.tuitionId || deep.tuitionCode) return false;
+    if (deep.tuitionId || deep.tuitionCode || (deep.applicationId && deep.guardianPhoneKey)) {
+      return false;
+    }
     if (sessionStorage.getItem('cmc_login_popup_seen') === '1') return false;
     return true;
   });
@@ -165,6 +171,10 @@ function MainApp() {
 
   const [publicTuitions, setPublicTuitions] = useState<TuitionPost[]>([]);
   const [deepLinkTuition, setDeepLinkTuition] = useState<TuitionPost | null>(null);
+  const [deepLinkAppOpen, setDeepLinkAppOpen] = useState(false);
+  const [deepLinkAppLoading, setDeepLinkAppLoading] = useState(false);
+  const [deepLinkAppError, setDeepLinkAppError] = useState<string | null>(null);
+  const [deepLinkApp, setDeepLinkApp] = useState<TuitionApplication | null>(null);
   const [catalog, setCatalog] = useState<SiteCatalog>(() => ({
     sessions: [...DEFAULT_SITE_CATALOG.sessions],
     areas: [...DEFAULT_SITE_CATALOG.areas],
@@ -284,6 +294,30 @@ function MainApp() {
       });
     void loadPublicTuitions().then(async (list) => {
       const deep = parseDeepLinkParams(window.location.search);
+
+      if (deep.applicationId && deep.guardianPhoneKey) {
+        setAuthModalOpen(false);
+        setDeepLinkAppOpen(true);
+        setDeepLinkAppLoading(true);
+        setDeepLinkAppError(null);
+        try {
+          const foundApp = await fetchGuardianApplicationById(
+            deep.guardianPhoneKey,
+            deep.applicationId
+          );
+          if (!foundApp) {
+            setDeepLinkAppError('This approval link is invalid or expired.');
+          } else {
+            setDeepLinkApp(foundApp);
+          }
+        } catch {
+          setDeepLinkAppError('Could not load application details.');
+        } finally {
+          setDeepLinkAppLoading(false);
+        }
+        return;
+      }
+
       if (!deep.tuitionId && !deep.tuitionCode) return;
 
       if (deep.tuitionCode) {
@@ -951,7 +985,22 @@ function MainApp() {
   ) => {
     await updateApplicationAdmin(app, patch);
     setAdminApps((prev) => prev.map((x) => (x.id === app.id ? { ...x, ...patch } : x)));
-    showToast(lang === 'bn' ? 'আবেদন আপডেট হয়েছে।' : 'Application updated.');
+    if (patch.status === 'accepted') {
+      setAdminTuitions((prev) =>
+        prev.map((t) =>
+          t.id === app.tuitionId
+            ? {
+                ...t,
+                status: 'matched',
+                acceptedTutorId: app.tutorId,
+                contactConfirmed: Boolean(patch.contactConfirmed),
+              }
+            : t
+        )
+      );
+    }
+    void loadPublicTuitions();
+    showToast('Application updated.');
   };
 
   const handleAdminDeleteApplication = async (app: TuitionApplication) => {
@@ -990,10 +1039,22 @@ function MainApp() {
     if (!activeTutor) {
       throw new Error('Could not load your tutor profile. Please try again.');
     }
-    const { cooldownUntilMs } = await submitTuitionApplication({
+    const { id: appId, cooldownUntilMs } = await submitTuitionApplication({
       tuition,
       tutor: activeTutor,
       message,
+    });
+    // Fire-and-forget SMS notification to guardian with one-click approval link
+    void fetchGuardianPhoneForSms(tuition.guardianPhoneKey, tuition.id).then((gPhone) => {
+      if (!gPhone) return;
+      void notifyGuardianNewApplication({
+        guardianPhone: gPhone,
+        applicationId: appId,
+        guardianPhoneKey: tuition.guardianPhoneKey,
+        tuitionCode: getTuitionCode(tuition),
+        tutorName: activeTutor.name,
+        tutorYear: activeTutor.year,
+      }).catch(() => undefined);
     });
     const updatedApps = await fetchTutorApplications(tutorSession.uid);
     setTutorApplications(updatedApps);
@@ -1052,12 +1113,58 @@ function MainApp() {
     }
     void loadPublicTuitions();
     setNowMs(Date.now());
+    if (decision === 'accepted' && result.tutorPhoneShared && result.guardianPhoneShared) {
+      void notifyTutorAccepted({
+        tutorPhone: result.tutorPhoneShared,
+        guardianPhone: result.guardianPhoneShared,
+        guardianName: result.guardianNameShared || post?.guardianName || 'Guardian',
+        tuitionCode: app.tuitionCode || '',
+        applicationId: app.id,
+      }).catch(() => undefined);
+    }
     showToast(
       decision === 'accepted'
         ? result.tutorPhoneShared
           ? `Accepted! Tutor mobile: ${result.tutorPhoneShared}`
           : 'Accepted! Tuition matched.'
         : 'Declined & tutor cooldown reset.'
+    );
+  };
+
+  const handleDeepLinkRespondApp = async (
+    app: TuitionApplication,
+    decision: 'accepted' | 'declined'
+  ) => {
+    const result = await respondToApplication(app, decision);
+    setDeepLinkApp((prev) => (prev && prev.id === app.id ? { ...prev, ...result } : prev));
+    if (decision === 'accepted' && result.tutorPhoneShared && result.guardianPhoneShared) {
+      void notifyTutorAccepted({
+        tutorPhone: result.tutorPhoneShared,
+        guardianPhone: result.guardianPhoneShared,
+        guardianName: result.guardianNameShared || 'Guardian',
+        tuitionCode: app.tuitionCode || '',
+        applicationId: app.id,
+      }).catch(() => undefined);
+    }
+    if (guardianSession && guardianSession.phoneKey === app.guardianPhoneKey) {
+      void Promise.all([
+        fetchGuardianApplicationsByPhoneKey(guardianSession.phoneKey),
+        fetchGuardianTuitionsByPhoneKey(guardianSession.phoneKey),
+      ])
+        .then(([gApps, gPosts]) => {
+          setGuardianApplications(gApps);
+          setGuardianTuitions(gPosts);
+        })
+        .catch(() => undefined);
+    }
+    void loadPublicTuitions();
+    setNowMs(Date.now());
+    showToast(
+      decision === 'accepted'
+        ? result.tutorPhoneShared
+          ? `Approved! Tutor mobile: ${result.tutorPhoneShared}`
+          : 'Approved!'
+        : 'Application declined.'
     );
   };
 
@@ -1077,6 +1184,15 @@ function MainApp() {
             : t
         )
       );
+      if (result.tutorPhoneShared && result.guardianPhoneShared) {
+        void notifyTutorAccepted({
+          tutorPhone: result.tutorPhoneShared,
+          guardianPhone: result.guardianPhoneShared,
+          guardianName: result.guardianNameShared || 'Guardian',
+          tuitionCode: app.tuitionCode || '',
+          applicationId: app.id,
+        }).catch(() => undefined);
+      }
     }
     void loadPublicTuitions();
     showToast(decision === 'accepted' ? 'Application accepted.' : 'Application declined.');
@@ -1214,7 +1330,6 @@ function MainApp() {
             deepLinkTuition={deepLinkTuition}
             onClearDeepLink={() => setDeepLinkTuition(null)}
             onRequireAuth={() => openAuthModal('tutor')}
-            onGoTutorProfile={() => navigate('tutor')}
             onSubmitApplication={handleSubmitApplication}
           />
         )}
@@ -1354,6 +1469,22 @@ function MainApp() {
         onGuardianRegister={handleGuardianRegister}
         onResetPin={handleResetPin}
         sessions={catalog.sessions}
+      />
+
+      <DeepLinkApprovalModal
+        open={deepLinkAppOpen}
+        loading={deepLinkAppLoading}
+        error={deepLinkAppError}
+        application={deepLinkApp}
+        onClose={() => {
+          setDeepLinkAppOpen(false);
+          setDeepLinkApp(null);
+          setDeepLinkAppError(null);
+          if (typeof window !== 'undefined' && window.location.search.includes('app=')) {
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+        }}
+        onRespond={handleDeepLinkRespondApp}
       />
 
       {toast && (

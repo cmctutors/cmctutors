@@ -360,6 +360,44 @@ export function toTelHref(rawPhone: string): string {
   return `tel:+88${normalized}`;
 }
 
+export function toWhatsAppHref(rawPhone: string, text?: string): string {
+  const normalized = normalizeBdPhone(rawPhone);
+  if (!/^01[3-9]\d{8}$/.test(normalized)) {
+    return '';
+  }
+  const base = `https://wa.me/88${normalized}`;
+  const cleanText = text?.trim();
+  if (!cleanText) return base;
+  return `${base}?text=${encodeURIComponent(cleanText.slice(0, 600))}`;
+}
+
+export function buildTuitionForwardText(tuition: {
+  id: string;
+  tuitionCode?: string;
+  studentClass: string;
+  area: string;
+  subjects: string[];
+  salary: number;
+  daysPerWeek: number;
+}): string {
+  const code = getTuitionCode(tuition);
+  const url = buildTuitionShareUrl(tuition.id, code);
+  const subjects = tuition.subjects.slice(0, 3).join(', ');
+  return `CMC Tutors #${code}: ${tuition.studentClass} (${subjects}) in ${tuition.area}, ${tuition.daysPerWeek}d/wk, BDT ${tuition.salary.toLocaleString('en-US')}/mo. View & apply: ${url}`;
+}
+
+export function buildApplicationForwardText(app: {
+  id: string;
+  tuitionCode?: string;
+  guardianPhoneKey: string;
+  tutorName: string;
+  tutorYear: string;
+}): string {
+  const url = buildApplicationShareUrl(app.id, app.guardianPhoneKey);
+  const codeTag = app.tuitionCode ? ` #${app.tuitionCode.toUpperCase()}` : '';
+  return `CMC Tutors${codeTag}: ${app.tutorName} (${app.tutorYear}) applied to your tuition. View & approve: ${url}`;
+}
+
 export const PUBLIC_SITE_URL = 'https://cmctutors.vercel.app' as const;
 
 const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';

@@ -18,7 +18,6 @@ import {
 import {
   ApplicationStatus,
   Gender,
-  GenderPreference,
   GuardianAuthRecord,
   GuardianNotification,
   GuardianSession,
@@ -899,14 +898,14 @@ export async function updateTuitionPost(
     fullAddress: params.fullAddress.trim().slice(0, 240),
   };
 
-  try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'tuitions', tuitionId), publicPatch);
-    batch.update(doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', tuitionId), privatePatch);
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `tuitions/${tuitionId}`);
-  }
+  await applyUpdatesResiliently(
+    [
+      { ref: doc(db, 'tuitions', tuitionId), data: publicPatch },
+      { ref: doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', tuitionId), data: privatePatch },
+    ],
+    0,
+    `tuitions/${tuitionId}`
+  );
 }
 
 async function applyUpdatesResiliently(
@@ -992,6 +991,20 @@ export async function fetchGuardianTuitionForAdmin(
   } catch (error) {
     console.warn('Admin tuition detail fetch failed:', error);
     return null;
+  }
+}
+
+export async function fetchGuardianPhoneForSms(
+  guardianPhoneKey: string,
+  tuitionId: string
+): Promise<string> {
+  try {
+    const snap = await getDoc(doc(db, 'guardian_tuitions', guardianPhoneKey, 'posts', tuitionId));
+    if (!snap.exists()) return '';
+    const data = snap.data() as GuardianTuitionRecord;
+    return normalizeBdPhone(data.guardianPhone ?? '');
+  } catch {
+    return '';
   }
 }
 

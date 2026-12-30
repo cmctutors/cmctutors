@@ -65,7 +65,6 @@ export const AdminEditTutorModal: React.FC<EditTutorModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const toggleItem = (
-    list: string[],
     setList: React.Dispatch<React.SetStateAction<string[]>>,
     item: string,
     max: number
@@ -253,7 +252,7 @@ export const AdminEditTutorModal: React.FC<EditTutorModalProps> = ({
                 <button
                   key={subj}
                   type="button"
-                  onClick={() => toggleItem(subjects, setSubjects, subj, 12)}
+                  onClick={() => toggleItem(setSubjects, subj, 12)}
                   className={`px-2.5 py-1 rounded-lg text-xs cursor-pointer ${
                     active ? 'btn-glass-primary' : 'btn-glass-3d text-[var(--text-secondary)]'
                   }`}
@@ -276,7 +275,7 @@ export const AdminEditTutorModal: React.FC<EditTutorModalProps> = ({
                 <button
                   key={a}
                   type="button"
-                  onClick={() => toggleItem(preferredAreas, setPreferredAreas, a, 10)}
+                  onClick={() => toggleItem(setPreferredAreas, a, 10)}
                   className={`px-2.5 py-1 rounded-lg text-xs cursor-pointer ${
                     active ? 'btn-glass-primary' : 'btn-glass-3d text-[var(--text-secondary)]'
                   }`}

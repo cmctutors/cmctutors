@@ -22,6 +22,11 @@ import { isValidBdPhone, normalizeBdPhone } from '../utils/rules';
 import { isValidPin } from '../utils/cryptoAuth';
 import { auth } from '../lib/firebase';
 import { checkAccountExistsByPhone } from '../lib/firestoreService';
+import {
+  fetchSmsStatus,
+  sendRegistrationOtp,
+  verifyRegistrationOtp,
+} from '../lib/smsClient';
 
 type AuthMode = 'login' | 'register' | 'forgot';
 type ForgotStep = 'phone' | 'otp' | 'new_pin';
@@ -85,6 +90,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [localError, setLocalError] = useState<string | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
 
+  // Registration SMS OTP state (BulkSMSBD server proxy — no client-side secrets or fake OTPs)
+  const [smsConfigured, setSmsConfigured] = useState<boolean | null>(null);
+  const [regOtpSent, setRegOtpSent] = useState(false);
+  const [regOtpCode, setRegOtpCode] = useState('');
+  const [regOtpBusy, setRegOtpBusy] = useState(false);
+  const [regOtpCooldown, setRegOtpCooldown] = useState(0);
+  const [regVerifiedPhone, setRegVerifiedPhone] = useState('');
+  const [regVerificationToken, setRegVerificationToken] = useState('');
+  const [regChallengeToken, setRegChallengeToken] = useState('');
+  const [regOtpMsg, setRegOtpMsg] = useState<string | null>(null);
+
   const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
   const confirmationRef = useRef<ConfirmationResult | null>(null);
 
@@ -104,15 +120,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     if (open) {
       setRole(defaultRole);
       setLocalError(null);
+      void fetchSmsStatus().then((res) => setSmsConfigured(res.configured));
     } else {
       setPin('');
       setOtp('');
       setMode('login');
       setForgotStep('phone');
       setLocalError(null);
+      setRegOtpSent(false);
+      setRegOtpCode('');
+      setRegVerifiedPhone('');
+      setRegVerificationToken('');
+      setRegChallengeToken('');
+      setRegOtpMsg(null);
+      setRegOtpCooldown(0);
       clearRecaptcha();
     }
   }, [open, defaultRole]);
+
+  useEffect(() => {
+    if (regOtpCooldown <= 0) return;
+    const id = window.setInterval(() => {
+      setRegOtpCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [regOtpCooldown]);
 
   useEffect(() => {
     return () => clearRecaptcha();
@@ -157,7 +189,74 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   if (!open) return null;
 
   const displayError = localError || error;
-  const isBusy = loading || resetBusy;
+  const isBusy = loading || resetBusy || regOtpBusy;
+  const normalizedPhone = normalizeBdPhone(phone);
+  const isRegPhoneVerified =
+    Boolean(regVerificationToken) &&
+    Boolean(regVerifiedPhone) &&
+    regVerifiedPhone === normalizedPhone;
+
+  const handleSendRegOtp = async () => {
+    setLocalError(null);
+    setRegOtpMsg(null);
+    if (!isValidBdPhone(normalizedPhone)) {
+      setLocalError('Enter a valid BD mobile number (01XXXXXXXXX).');
+      return;
+    }
+    setRegOtpBusy(true);
+    try {
+      const exists = await checkAccountExistsByPhone(role, normalizedPhone);
+      if (exists) {
+        setLocalError('Account already exists for this number. Please sign in.');
+        return;
+      }
+      const res = await sendRegistrationOtp(normalizedPhone);
+      if (typeof res.configured === 'boolean') {
+        setSmsConfigured(res.configured);
+      }
+      if (!res.ok) {
+        if (res.retryAfterSec) setRegOtpCooldown(res.retryAfterSec);
+        setLocalError(res.error || 'Could not send OTP SMS.');
+        return;
+      }
+      setRegOtpSent(true);
+      setRegOtpCode('');
+      setRegChallengeToken(res.challengeToken ?? '');
+      setRegOtpCooldown(res.cooldownSec ?? 45);
+      setRegOtpMsg(`OTP sent to ${normalizedPhone}. Valid for 5 min.`);
+    } finally {
+      setRegOtpBusy(false);
+    }
+  };
+
+  const handleVerifyRegOtp = async () => {
+    setLocalError(null);
+    setRegOtpMsg(null);
+    if (!/^\d{6}$/.test(regOtpCode.trim())) {
+      setLocalError('Enter the 6-digit OTP code.');
+      return;
+    }
+    setRegOtpBusy(true);
+    try {
+      const res = await verifyRegistrationOtp(
+        normalizedPhone,
+        regOtpCode.trim(),
+        regChallengeToken
+      );
+      if (!res.ok || !res.verificationToken) {
+        setLocalError(res.error || 'OTP verification failed.');
+        return;
+      }
+      setRegVerifiedPhone(normalizedPhone);
+      setRegVerificationToken(res.verificationToken);
+      setRegChallengeToken('');
+      setRegOtpSent(false);
+      setRegOtpCode('');
+      setRegOtpMsg(null);
+    } finally {
+      setRegOtpBusy(false);
+    }
+  };
 
   const mapPhoneAuthError = (err: unknown): string => {
     const code = (err as { code?: string })?.code ?? '';
@@ -222,6 +321,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     if (name.trim().length < 2) {
       setLocalError(bn ? 'পূর্ণ নাম লিখুন।' : 'Enter your full name.');
+      return;
+    }
+
+    if (smsConfigured === true && !isRegPhoneVerified) {
+      setLocalError('Please verify your mobile number with SMS OTP first.');
       return;
     }
 
@@ -523,11 +627,90 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     inputMode="tel"
                     autoComplete="tel"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setPhone(next);
+                      if (normalizeBdPhone(next) !== regVerifiedPhone) {
+                        setRegVerifiedPhone('');
+                        setRegVerificationToken('');
+                      }
+                      if (regOtpSent) {
+                        setRegOtpSent(false);
+                        setRegOtpCode('');
+                        setRegChallengeToken('');
+                        setRegOtpMsg(null);
+                      }
+                    }}
                     placeholder="017XXXXXXXX"
                     className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl text-base sm:text-sm font-normal font-mono-nums glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
+
+                {mode === 'register' && (
+                  <div className="pt-1.5 space-y-2">
+                    {isRegPhoneVerified ? (
+                      <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800 bg-emerald-500/15 rounded-xl px-3 py-2">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Mobile number verified via SMS</span>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy || regOtpCooldown > 0}
+                            onClick={() => void handleSendRegOtp()}
+                            className="btn-glass-3d min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[var(--accent)] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                          >
+                            {regOtpBusy
+                              ? 'Sending...'
+                              : regOtpCooldown > 0
+                              ? `Resend (${regOtpCooldown}s)`
+                              : regOtpSent
+                              ? 'Resend OTP'
+                              : 'Send SMS OTP'}
+                          </button>
+                          {smsConfigured === false && (
+                            <span className="text-[11px] text-amber-800 leading-tight">
+                              SMS gateway not configured on server yet.
+                            </span>
+                          )}
+                        </div>
+
+                        {regOtpMsg && (
+                          <p className="text-[11px] font-medium text-[var(--accent)]">
+                            {regOtpMsg}
+                          </p>
+                        )}
+
+                        {regOtpSent && (
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={6}
+                              aria-label="6-digit SMS OTP code"
+                              value={regOtpCode}
+                              onChange={(e) =>
+                                setRegOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                              }
+                              placeholder="6-digit OTP"
+                              className="flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded-xl text-sm font-mono-nums text-center tracking-[0.2em] glass-subtle text-[var(--text-primary)]"
+                            />
+                            <button
+                              type="button"
+                              disabled={regOtpBusy || regOtpCode.length !== 6}
+                              onClick={() => void handleVerifyRegOtp()}
+                              className="btn-glass-primary min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                            >
+                              Verify
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1">
