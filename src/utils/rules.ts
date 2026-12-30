@@ -1,4 +1,10 @@
-import { ApplicationStatus, Gender, GenderPreference, Language } from '../types';
+import {
+  ApplicationStatus,
+  Gender,
+  GenderPreference,
+  Language,
+  VerificationStatus,
+} from '../types';
 
 export const CMC_COLLEGE_NAME = 'Chittagong Medical College' as const;
 export const ADMIN_EMAILS = ['fahiim.shahriiar@gmail.com'] as const;
@@ -202,6 +208,32 @@ export function validateTutorProfileInput(
   }
 
   return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function hasVerificationDocument(
+  studentIdImage: string | undefined | null,
+  nidImage: string | undefined | null
+): boolean {
+  const hasStudentId = Boolean(studentIdImage && studentIdImage.trim().length >= 20);
+  const hasNid = Boolean(nidImage && nidImage.trim().length >= 20);
+  return hasStudentId || hasNid;
+}
+
+export function computeAutoVerificationState(
+  hasDocs: boolean,
+  currentStatus: VerificationStatus = 'pending'
+): { verified: boolean; verificationStatus: VerificationStatus; autoVerified: boolean } {
+  if (currentStatus === 'rejected') {
+    return { verified: false, verificationStatus: 'rejected', autoVerified: false };
+  }
+  if (hasDocs) {
+    return { verified: true, verificationStatus: 'approved', autoVerified: currentStatus !== 'approved' };
+  }
+  return {
+    verified: currentStatus === 'approved',
+    verificationStatus: currentStatus,
+    autoVerified: false,
+  };
 }
 
 export interface TuitionValidationInput {

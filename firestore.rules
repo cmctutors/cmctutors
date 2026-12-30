@@ -431,6 +431,12 @@ service cloud.firestore {
       allow delete: if isAdmin() && isGuardianPhoneKey(phoneKey);
     }
 
+    function hasUploadedVerificationDocAfter(tutorId) {
+      let docAfter = getAfter(/databases/$(database)/documents/tutor_documents/$(tutorId)).data;
+      return (docAfter.studentIdImage is string && docAfter.studentIdImage.size() >= 20)
+        || (docAfter.nidImage is string && docAfter.nidImage.size() >= 20);
+    }
+
     // ---- Tutors (No public directory listing; Admin list only) ----
     match /tutors/{tutorId} {
       allow get: if isValidId(tutorId);
@@ -445,19 +451,35 @@ service cloud.firestore {
         isAdmin() || (
           incoming().uid == existing().uid
           && incoming().createdAt == existing().createdAt
-          && incoming().verified == existing().verified
-          && incoming().verificationStatus == existing().verificationStatus
           && incoming().updatedAt == request.time
           && (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'year', 'batch', 'course', 'subjects', 'experience',
-              'preferredAreas', 'expectedSalary', 'gender', 'bio',
-              'photoUrl', 'hasDocuments', 'locationNearestArea', 'locationUpdatedAtMs',
-              'updatedAt'
-            ]) ||
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'cooldownUntilMs', 'activeApplicationId', 'updatedAt'
-            ])
+            (
+              incoming().verified == existing().verified
+              && incoming().verificationStatus == existing().verificationStatus
+              && (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'name', 'year', 'batch', 'course', 'subjects', 'experience',
+                  'preferredAreas', 'expectedSalary', 'gender', 'bio',
+                  'photoUrl', 'hasDocuments', 'locationNearestArea', 'locationUpdatedAtMs',
+                  'updatedAt'
+                ]) ||
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'cooldownUntilMs', 'activeApplicationId', 'updatedAt'
+                ])
+              )
+            ) || (
+              existing().verificationStatus != 'rejected'
+              && incoming().hasDocuments == true
+              && incoming().verified == true
+              && incoming().verificationStatus == 'approved'
+              && hasUploadedVerificationDocAfter(tutorId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'year', 'batch', 'course', 'subjects', 'experience',
+                'preferredAreas', 'expectedSalary', 'gender', 'bio',
+                'photoUrl', 'hasDocuments', 'verified', 'verificationStatus',
+                'locationNearestArea', 'locationUpdatedAtMs', 'updatedAt'
+              ])
+            )
           )
         )
       );

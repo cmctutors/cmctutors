@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, MapPin, Phone, PhoneCall, Upload, User } from 'lucide-react';
+import { Clock, MapPin, Phone, PhoneCall, ShieldCheck, Upload, User } from 'lucide-react';
 import {
   Gender,
   Language,
@@ -17,7 +17,7 @@ import {
   CMC_YEARS,
   SUBJECT_OPTIONS,
 } from '../data/seed';
-import { compressImageFile } from '../utils/imageCompress';
+import { compressImageFile, estimateDataUrlBytes, formatBytes } from '../utils/imageCompress';
 import {
   CooldownState,
   formatCurrencyBDT,
@@ -59,6 +59,12 @@ interface TutorDashboardProps {
     locationNearestArea?: string;
     locationUpdatedAtMs?: number;
   }) => Promise<void>;
+  onUploadVerificationDoc: (
+    kind: 'studentId' | 'nid',
+    dataUrl: string,
+    phoneOverride?: string,
+    birthYearOverride?: number
+  ) => Promise<void>;
   onSharePhone: (application: TuitionApplication, phone: string) => Promise<void>;
   onConfirmContact: (application: TuitionApplication) => Promise<void>;
 }
@@ -75,6 +81,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
   catalog,
   onRequireAuth,
   onSaveProfile,
+  onUploadVerificationDoc,
   onSharePhone,
   onConfirmContact,
 }) => {
@@ -97,6 +104,8 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
   const [experience, setExperience] = useState(tutorProfile?.experience ?? '');
   const [bio, setBio] = useState(tutorProfile?.bio ?? '');
   const [photoUrl, setPhotoUrl] = useState(tutorProfile?.photoUrl ?? '');
+  const [studentIdImage, setStudentIdImage] = useState(tutorDoc?.studentIdImage ?? '');
+  const [nidImage, setNidImage] = useState(tutorDoc?.nidImage ?? '');
 
   const [compressingKey, setCompressingKey] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -125,6 +134,8 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
     if (tutorDoc) {
       setPhone(tutorDoc.phone);
       setBirthYear(tutorDoc.birthYear);
+      setStudentIdImage(tutorDoc.studentIdImage);
+      setNidImage(tutorDoc.nidImage);
     }
   }, [tutorDoc]);
 
@@ -132,21 +143,42 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
     setter(list.includes(item) ? list.filter((x) => x !== item) : list.length < max ? [...list, item] : list);
   };
 
-  const handleImageUpload = async (file: File | undefined) => {
+  const handleImageUpload = async (
+    file: File | undefined,
+    kind: 'avatar' | 'studentId' | 'nid'
+  ) => {
     if (!file) return;
-    setCompressingKey('avatar');
-    setErrors((prev) => ({ ...prev, avatar: '' }));
+    setCompressingKey(kind);
+    setErrors((prev) => ({ ...prev, [kind]: '' }));
     try {
       const result = await compressImageFile(file, {
-        maxWidth: 420,
-        maxHeight: 420,
-        targetMaxBytes: 90_000,
+        maxWidth: kind === 'avatar' ? 420 : 960,
+        maxHeight: kind === 'avatar' ? 420 : 720,
+        targetMaxBytes: kind === 'avatar' ? 90_000 : 180_000,
       });
-      setPhotoUrl(result.dataUrl);
+      if (kind === 'avatar') {
+        setPhotoUrl(result.dataUrl);
+      } else {
+        if (kind === 'studentId') setStudentIdImage(result.dataUrl);
+        if (kind === 'nid') setNidImage(result.dataUrl);
+        if (tutorSession) {
+          await onUploadVerificationDoc(
+            kind,
+            result.dataUrl,
+            phone,
+            Number(birthYear)
+          );
+          setSavedMsg(
+            tutorProfile?.verificationStatus === 'rejected'
+              ? 'Document uploaded.'
+              : 'Uploaded & auto-verified!'
+          );
+        }
+      }
     } catch (err) {
       setErrors((prev) => ({
         ...prev,
-        avatar: err instanceof Error ? err.message : 'Image compression failed.',
+        [kind]: err instanceof Error ? err.message : 'Image upload failed.',
       }));
     } finally {
       setCompressingKey(null);
@@ -161,9 +193,6 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
       return;
     }
 
-    const preservedStudentId = tutorDoc?.studentIdImage ?? '';
-    const preservedNid = tutorDoc?.nidImage ?? '';
-
     const validation = validateTutorProfileInput(
       {
         name,
@@ -174,8 +203,8 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
         subjects,
         experience,
         birthYear: Number(birthYear),
-        studentIdImage: preservedStudentId,
-        nidImage: preservedNid,
+        studentIdImage,
+        nidImage,
       },
       lang
     );
@@ -202,8 +231,8 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
         bio,
         photoUrl,
         birthYear: Number(birthYear),
-        studentIdImage: preservedStudentId,
-        nidImage: preservedNid,
+        studentIdImage,
+        nidImage,
         ...(userLocation?.nearestArea
           ? {
               locationNearestArea: userLocation.nearestArea,
@@ -326,7 +355,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                     type="file"
                     accept="image/*"
                     className="sr-only"
-                    onChange={(e) => handleImageUpload(e.target.files?.[0])}
+                    onChange={(e) => handleImageUpload(e.target.files?.[0], 'avatar')}
                   />
                 </label>
                 <p className="text-xs text-[var(--text-muted)]">
@@ -556,6 +585,99 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                 onChange={(e) => setBio(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               />
+            </div>
+          </div>
+
+          <div className="glass-panel rounded-3xl p-5 sm:p-8 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+                  ID Verification
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Upload Student ID Card or NID / Birth Certificate to auto-verify immediately.
+                </p>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold ${
+                  tutorProfile?.verified || tutorProfile?.verificationStatus === 'approved'
+                    ? 'bg-emerald-500/15 text-emerald-800'
+                    : tutorProfile?.verificationStatus === 'rejected'
+                    ? 'bg-red-500/15 text-red-800'
+                    : 'glass-subtle text-[var(--text-secondary)]'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {tutorProfile?.verified || tutorProfile?.verificationStatus === 'approved'
+                    ? 'Verified'
+                    : tutorProfile?.verificationStatus === 'rejected'
+                    ? 'Rejected'
+                    : 'Not Verified'}
+                </span>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              <div className="glass-subtle rounded-2xl p-4 space-y-3">
+                <p className="text-sm font-medium text-[var(--text-primary)]">
+                  Student ID Card or Any Proof
+                </p>
+                {studentIdImage && (
+                  <div className="space-y-1">
+                    <img
+                      src={studentIdImage}
+                      alt="Uploaded Student ID Card or Any Proof"
+                      className="w-full h-36 object-cover rounded-xl border border-[var(--border-glass)]"
+                    />
+                    <p className="text-xs font-mono-nums text-[var(--accent)]">
+                      Ready ({formatBytes(estimateDataUrlBytes(studentIdImage))})
+                    </p>
+                  </div>
+                )}
+                <label className="btn-glass-3d min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{compressingKey === 'studentId' ? 'Uploading...' : 'Select'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) => handleImageUpload(e.target.files?.[0], 'studentId')}
+                  />
+                </label>
+                {errors.studentId && (
+                  <p className="text-xs text-red-700">{errors.studentId}</p>
+                )}
+              </div>
+
+              <div className="glass-subtle rounded-2xl p-4 space-y-3">
+                <p className="text-sm font-medium text-[var(--text-primary)]">
+                  NID or Birth Certificate
+                </p>
+                {nidImage && (
+                  <div className="space-y-1">
+                    <img
+                      src={nidImage}
+                      alt="Uploaded NID or Birth Certificate"
+                      className="w-full h-36 object-cover rounded-xl border border-[var(--border-glass)]"
+                    />
+                    <p className="text-xs font-mono-nums text-[var(--accent)]">
+                      Ready ({formatBytes(estimateDataUrlBytes(nidImage))})
+                    </p>
+                  </div>
+                )}
+                <label className="btn-glass-3d min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{compressingKey === 'nid' ? 'Uploading...' : 'Select'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) => handleImageUpload(e.target.files?.[0], 'nid')}
+                  />
+                </label>
+                {errors.nid && <p className="text-xs text-red-700">{errors.nid}</p>}
+              </div>
             </div>
           </div>
 

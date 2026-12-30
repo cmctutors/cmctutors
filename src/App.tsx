@@ -73,6 +73,7 @@ import {
   updateTutorAdmin,
   updateTutorCooldown,
   updateTutorVerificationAdmin,
+  uploadTutorVerificationDoc,
 } from './lib/firestoreService';
 import {
   computeCooldownState,
@@ -755,8 +756,9 @@ function MainApp() {
     locationUpdatedAtMs?: number;
   }) => {
     if (!tutorSession) return;
-    await saveTutorProfileAndDocs({
+    const res = await saveTutorProfileAndDocs({
       uid: tutorSession.uid,
+      currentVerificationStatus: ownTutorProfile?.verificationStatus ?? 'pending',
       ...params,
     });
     const [updatedProf, updatedDoc] = await Promise.all([
@@ -765,6 +767,50 @@ function MainApp() {
     ]);
     setOwnTutorProfile(updatedProf);
     setOwnTutorDoc(updatedDoc);
+    if (res.autoVerified) {
+      showToast('Auto-verified! Your ID/NID is saved.');
+    }
+  };
+
+  const handleUploadVerificationDoc = async (
+    kind: 'studentId' | 'nid',
+    dataUrl: string,
+    phoneOverride?: string,
+    birthYearOverride?: number
+  ) => {
+    if (!tutorSession) return;
+    const res = await uploadTutorVerificationDoc({
+      uid: tutorSession.uid,
+      phone: phoneOverride || ownTutorDoc?.phone || '',
+      birthYear: birthYearOverride ?? ownTutorDoc?.birthYear ?? 2002,
+      existingStudentIdImage: ownTutorDoc?.studentIdImage ?? '',
+      existingNidImage: ownTutorDoc?.nidImage ?? '',
+      kind,
+      dataUrl,
+      currentVerificationStatus: ownTutorProfile?.verificationStatus ?? 'pending',
+    });
+    setOwnTutorDoc((prev) => ({
+      uid: tutorSession.uid,
+      phone: phoneOverride || prev?.phone || '01700000000',
+      birthYear: birthYearOverride ?? prev?.birthYear ?? 2002,
+      studentIdImage: res.studentIdImage,
+      nidImage: res.nidImage,
+    }));
+    setOwnTutorProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            hasDocuments: true,
+            verified: res.verified,
+            verificationStatus: res.verificationStatus,
+          }
+        : prev
+    );
+    showToast(
+      res.verified
+        ? 'Uploaded & auto-verified!'
+        : 'Document uploaded.'
+    );
   };
 
   const handlePostTuition = async (data: TuitionPostInput) => {
@@ -1209,6 +1255,7 @@ function MainApp() {
             catalog={catalog}
             onRequireAuth={() => openAuthModal('tutor')}
             onSaveProfile={handleSaveTutorProfile}
+            onUploadVerificationDoc={handleUploadVerificationDoc}
             onSharePhone={handleSharePhone}
             onConfirmContact={handleConfirmContact}
           />

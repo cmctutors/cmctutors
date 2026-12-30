@@ -5,6 +5,7 @@ import {
   buildApplicationShareUrl,
   buildAutoTuitionTitle,
   buildTuitionShareUrl,
+  computeAutoVerificationState,
   computeCooldownState,
   detectMultiClick,
   detectTripleClick,
@@ -12,6 +13,7 @@ import {
   generateTuitionCode,
   getTuitionCode,
   getVisibleTuitionsForTutor,
+  hasVerificationDocument,
   isAuthorizedAdminEmail,
   isContactWindowExpired,
   isTuitionAvailableForApply,
@@ -169,6 +171,35 @@ test('allows saving tutor profile without ID verification docs, experience, or s
   assert.ok(invalidPhoneAndName.errors.name);
   assert.ok(invalidPhoneAndName.errors.phone);
   assert.ok(invalidPhoneAndName.errors.birthYear);
+});
+
+test('auto-verifies tutor immediately when Student ID or NID is uploaded', () => {
+  const sampleImg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD';
+  assert.equal(hasVerificationDocument('', ''), false);
+  assert.equal(hasVerificationDocument(sampleImg, ''), true);
+  assert.equal(hasVerificationDocument('', sampleImg), true);
+
+  assert.deepEqual(computeAutoVerificationState(false, 'pending'), {
+    verified: false,
+    verificationStatus: 'pending',
+    autoVerified: false,
+  });
+  assert.deepEqual(computeAutoVerificationState(true, 'pending'), {
+    verified: true,
+    verificationStatus: 'approved',
+    autoVerified: true,
+  });
+  assert.deepEqual(computeAutoVerificationState(true, 'approved'), {
+    verified: true,
+    verificationStatus: 'approved',
+    autoVerified: false,
+  });
+  // Respects explicit admin rejection
+  assert.deepEqual(computeAutoVerificationState(true, 'rejected'), {
+    verified: false,
+    verificationStatus: 'rejected',
+    autoVerified: false,
+  });
 });
 
 test('validates tuition post input boundaries without manual title', () => {

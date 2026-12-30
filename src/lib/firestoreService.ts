@@ -49,8 +49,10 @@ import {
 import {
   CMC_COLLEGE_NAME,
   COOLDOWN_MS,
+  computeAutoVerificationState,
   generateTuitionCode,
   getTuitionCode,
+  hasVerificationDocument,
   isTuitionAvailableForApply,
   isValidBdPhone,
   isValidEmail,
@@ -492,11 +494,13 @@ export async function saveTutorProfileAndDocs(params: {
   birthYear: number;
   studentIdImage: string;
   nidImage: string;
+  currentVerificationStatus?: VerificationStatus;
   locationNearestArea?: string;
   locationUpdatedAtMs?: number;
-}): Promise<void> {
+}): Promise<{ verified: boolean; verificationStatus: VerificationStatus; autoVerified: boolean }> {
   const { uid } = params;
-  const hasDocs = params.studentIdImage.length >= 20 || params.nidImage.length >= 20;
+  const hasDocs = hasVerificationDocument(params.studentIdImage, params.nidImage);
+  const autoState = computeAutoVerificationState(hasDocs, params.currentVerificationStatus ?? 'pending');
   const tutorPatch: Record<string, unknown> = {
     name: params.name.trim().slice(0, 100),
     year: params.year.slice(0, 40),
@@ -510,6 +514,12 @@ export async function saveTutorProfileAndDocs(params: {
     bio: params.bio.trim().slice(0, 800),
     photoUrl: params.photoUrl.slice(0, 200000),
     hasDocuments: hasDocs,
+    ...(autoState.autoVerified
+      ? {
+          verified: autoState.verified,
+          verificationStatus: autoState.verificationStatus,
+        }
+      : {}),
     updatedAt: serverTimestamp(),
   };
   if (params.locationNearestArea) {
@@ -520,7 +530,6 @@ export async function saveTutorProfileAndDocs(params: {
   }
   try {
     const batch = writeBatch(db);
-    batch.update(doc(db, 'tutors', uid), tutorPatch);
     batch.set(doc(db, 'tutor_documents', uid), {
       uid,
       phone: normalizeBdPhone(params.phone).slice(0, 32),
@@ -529,9 +538,70 @@ export async function saveTutorProfileAndDocs(params: {
       nidImage: params.nidImage.slice(0, 350000),
       updatedAt: serverTimestamp(),
     });
+    batch.update(doc(db, 'tutors', uid), tutorPatch);
     await batch.commit();
+    return autoState;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `tutors/${uid}`);
+  }
+}
+
+export async function uploadTutorVerificationDoc(params: {
+  uid: string;
+  phone: string;
+  birthYear: number;
+  existingStudentIdImage: string;
+  existingNidImage: string;
+  kind: 'studentId' | 'nid';
+  dataUrl: string;
+  currentVerificationStatus?: VerificationStatus;
+}): Promise<{
+  studentIdImage: string;
+  nidImage: string;
+  verified: boolean;
+  verificationStatus: VerificationStatus;
+  autoVerified: boolean;
+}> {
+  const { uid } = params;
+  const studentIdImage = (
+    params.kind === 'studentId' ? params.dataUrl : params.existingStudentIdImage
+  ).slice(0, 350000);
+  const nidImage = (params.kind === 'nid' ? params.dataUrl : params.existingNidImage).slice(
+    0,
+    350000
+  );
+  const hasDocs = hasVerificationDocument(studentIdImage, nidImage);
+  const autoState = computeAutoVerificationState(hasDocs, params.currentVerificationStatus ?? 'pending');
+  const safePhone = normalizeBdPhone(params.phone);
+  const safeBirthYear =
+    Number.isFinite(params.birthYear) && params.birthYear >= 1980 && params.birthYear <= 2012
+      ? Math.round(params.birthYear)
+      : 2002;
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'tutor_documents', uid), {
+      uid,
+      phone: (safePhone.length >= 6 ? safePhone : '01700000000').slice(0, 32),
+      birthYear: safeBirthYear,
+      studentIdImage,
+      nidImage,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'tutors', uid), {
+      hasDocuments: hasDocs,
+      ...(autoState.autoVerified
+        ? {
+            verified: autoState.verified,
+            verificationStatus: autoState.verificationStatus,
+          }
+        : {}),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { studentIdImage, nidImage, ...autoState };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `tutor_documents/${uid}`);
   }
 }
 
