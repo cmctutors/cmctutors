@@ -789,13 +789,13 @@ function MainApp() {
       dataUrl,
       currentVerificationStatus: ownTutorProfile?.verificationStatus ?? 'pending',
     });
-    setOwnTutorDoc((prev) => ({
+    setOwnTutorDoc({
       uid: tutorSession.uid,
-      phone: phoneOverride || prev?.phone || '01700000000',
-      birthYear: birthYearOverride ?? prev?.birthYear ?? 2002,
+      phone: res.phone,
+      birthYear: res.birthYear,
       studentIdImage: res.studentIdImage,
       nidImage: res.nidImage,
-    }));
+    });
     setOwnTutorProfile((prev) =>
       prev
         ? {

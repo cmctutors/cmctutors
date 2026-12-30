@@ -556,6 +556,8 @@ export async function uploadTutorVerificationDoc(params: {
   dataUrl: string;
   currentVerificationStatus?: VerificationStatus;
 }): Promise<{
+  phone: string;
+  birthYear: number;
   studentIdImage: string;
   nidImage: string;
   verified: boolean;
@@ -563,26 +565,61 @@ export async function uploadTutorVerificationDoc(params: {
   autoVerified: boolean;
 }> {
   const { uid } = params;
-  const studentIdImage = (
-    params.kind === 'studentId' ? params.dataUrl : params.existingStudentIdImage
-  ).slice(0, 350000);
-  const nidImage = (params.kind === 'nid' ? params.dataUrl : params.existingNidImage).slice(
+  const docRef = doc(db, 'tutor_documents', uid);
+  let resolvedPhone = normalizeBdPhone(params.phone);
+  let resolvedBirthYear = params.birthYear;
+  let resolvedStudentId = params.existingStudentIdImage;
+  let resolvedNid = params.existingNidImage;
+
+  const needsSiblingOrMeta =
+    resolvedPhone.length < 6 ||
+    (params.kind === 'studentId' ? !resolvedNid : !resolvedStudentId);
+
+  if (needsSiblingOrMeta) {
+    const existingSnap = await getDoc(docRef).catch(() => null);
+    if (existingSnap?.exists()) {
+      const existing = existingSnap.data() as Partial<TutorDocument>;
+      if (resolvedPhone.length < 6 && typeof existing.phone === 'string') {
+        resolvedPhone = normalizeBdPhone(existing.phone);
+      }
+      if (
+        (!Number.isFinite(resolvedBirthYear) ||
+          resolvedBirthYear < 1980 ||
+          resolvedBirthYear > 2012) &&
+        typeof existing.birthYear === 'number'
+      ) {
+        resolvedBirthYear = existing.birthYear;
+      }
+      if (params.kind === 'studentId' && !resolvedNid && typeof existing.nidImage === 'string') {
+        resolvedNid = existing.nidImage;
+      }
+      if (params.kind === 'nid' && !resolvedStudentId && typeof existing.studentIdImage === 'string') {
+        resolvedStudentId = existing.studentIdImage;
+      }
+    }
+  }
+
+  const studentIdImage = (params.kind === 'studentId' ? params.dataUrl : resolvedStudentId).slice(
     0,
     350000
   );
+  const nidImage = (params.kind === 'nid' ? params.dataUrl : resolvedNid).slice(0, 350000);
   const hasDocs = hasVerificationDocument(studentIdImage, nidImage);
-  const autoState = computeAutoVerificationState(hasDocs, params.currentVerificationStatus ?? 'pending');
-  const safePhone = normalizeBdPhone(params.phone);
+  const autoState = computeAutoVerificationState(
+    hasDocs,
+    params.currentVerificationStatus ?? 'pending'
+  );
+  const safePhone = (resolvedPhone.length >= 6 ? resolvedPhone : '01700000000').slice(0, 32);
   const safeBirthYear =
-    Number.isFinite(params.birthYear) && params.birthYear >= 1980 && params.birthYear <= 2012
-      ? Math.round(params.birthYear)
+    Number.isFinite(resolvedBirthYear) && resolvedBirthYear >= 1980 && resolvedBirthYear <= 2012
+      ? Math.round(resolvedBirthYear)
       : 2002;
 
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'tutor_documents', uid), {
+    batch.set(docRef, {
       uid,
-      phone: (safePhone.length >= 6 ? safePhone : '01700000000').slice(0, 32),
+      phone: safePhone,
       birthYear: safeBirthYear,
       studentIdImage,
       nidImage,
@@ -599,7 +636,13 @@ export async function uploadTutorVerificationDoc(params: {
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
-    return { studentIdImage, nidImage, ...autoState };
+    return {
+      phone: safePhone,
+      birthYear: safeBirthYear,
+      studentIdImage,
+      nidImage,
+      ...autoState,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `tutor_documents/${uid}`);
   }
