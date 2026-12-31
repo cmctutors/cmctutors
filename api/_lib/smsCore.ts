@@ -433,15 +433,17 @@ export async function handleNotifyApplication(req: ApiRequest, res: ApiResponse)
   const body = parseBody(req.body);
   const guardianPhone = normalizeBdPhone(body.guardianPhone);
   const applicationId = typeof body.applicationId === 'string' ? body.applicationId.trim() : '';
+  const appCode = typeof body.appCode === 'string' ? body.appCode.trim().toUpperCase() : '';
   const guardianPhoneKey = typeof body.guardianPhoneKey === 'string' ? body.guardianPhoneKey.trim() : '';
-  const tuitionCode = typeof body.tuitionCode === 'string' ? body.tuitionCode.trim().toUpperCase() : '';
-  const tutorName = sanitizeText(body.tutorName, 40) || 'A CMC tutor';
-  const tutorYear = sanitizeText(body.tutorYear, 20);
+  const tuitionCode = typeof body.tuitionCode === 'string' ? body.tuitionCode.trim().toUpperCase().replace(/^#/, '') : '';
+  const tutorName = sanitizeText(body.tutorName, 35) || 'A CMC tutor';
+  const tutorYear = sanitizeText(body.tutorYear, 15);
 
   if (
     !isValidBdPhone(guardianPhone) ||
     !/^[a-zA-Z0-9_-]{1,128}$/.test(applicationId) ||
     !/^g_[a-f0-9]{32}$/.test(guardianPhoneKey) ||
+    (appCode && !/^[A-Z0-9]{4,10}$/.test(appCode)) ||
     (tuitionCode && !/^[A-Z0-9]{4,10}$/.test(tuitionCode))
   ) {
     res.status(400).json({ ok: false, error: 'Invalid application notification payload.' });
@@ -458,8 +460,10 @@ export async function handleNotifyApplication(req: ApiRequest, res: ApiResponse)
     return;
   }
 
-  const approvalLink = `${PUBLIC_SITE_URL}/?app=${encodeURIComponent(applicationId)}&g=${encodeURIComponent(guardianPhoneKey)}`;
-  const codeTag = tuitionCode ? ` #${tuitionCode}` : '';
+  const approvalLink = appCode
+    ? `${PUBLIC_SITE_URL}/?a=${encodeURIComponent(appCode)}`
+    : `${PUBLIC_SITE_URL}/?app=${encodeURIComponent(applicationId)}&g=${encodeURIComponent(guardianPhoneKey)}`;
+  const codeTag = tuitionCode ? ` ${tuitionCode}` : '';
   const yearTag = tutorYear ? ` (${tutorYear})` : '';
   const smsText = `CMC Tutors: ${tutorName}${yearTag} applied to your tuition${codeTag}. View & approve: ${approvalLink}`;
 

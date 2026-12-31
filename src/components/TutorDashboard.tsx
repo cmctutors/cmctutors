@@ -36,7 +36,7 @@ interface TutorDashboardProps {
   tutorProfile: TutorProfile | null;
   tutorDoc: TutorDocument | null;
   applications: TuitionApplication[];
-  cooldown: CooldownState;
+  cooldown?: CooldownState;
   nowMs: number;
   userLocation?: DetectedLocation | null;
   catalog?: SiteCatalog;
@@ -76,7 +76,6 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
   tutorProfile,
   tutorDoc,
   applications,
-  cooldown,
   nowMs,
   userLocation,
   catalog,
@@ -275,24 +274,6 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
           >
             {bn ? 'টিউটর লগইন' : 'Tutor Login'}
           </button>
-        </div>
-      )}
-
-      {cooldown.locked && (
-        <div className="glass-panel rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-sm text-[var(--text-primary)]">
-            <Clock className="w-5 h-5 text-amber-700" aria-hidden="true" />
-            <span>{t.tuitionBoard.cooldownTitle}</span>
-          </div>
-          <span className="font-mono-nums text-xl font-bold text-amber-800">
-            {formatRemainingTime(cooldown.remainingMs)}
-          </span>
-        </div>
-      )}
-
-      {cooldown.reason === 'declined_reset' && (
-        <div className="glass-panel rounded-2xl px-5 py-3.5 text-sm text-[var(--accent)] font-medium">
-          {t.tutorDash.cooldownResetBadge}
         </div>
       )}
 

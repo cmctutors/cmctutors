@@ -42,6 +42,7 @@ import {
   fetchAllApplicationsAdmin,
   fetchAllTuitionsAdmin,
   fetchAllTutorsAdmin,
+  fetchApplicationByShortCode,
   fetchGuardianApplicationById,
   fetchGuardianApplicationsByPhoneKey,
   fetchGuardianPhoneForSms,
@@ -152,7 +153,12 @@ function MainApp() {
       Boolean(sessionStorage.getItem('omega_guardian_session'));
     if (hasSession) return false;
     const deep = parseDeepLinkParams(window.location.search);
-    if (deep.tuitionId || deep.tuitionCode || (deep.applicationId && deep.guardianPhoneKey)) {
+    if (
+      deep.tuitionId ||
+      deep.tuitionCode ||
+      deep.appCode ||
+      (deep.applicationId && deep.guardianPhoneKey)
+    ) {
       return false;
     }
     if (sessionStorage.getItem('cmc_login_popup_seen') === '1') return false;
@@ -162,7 +168,7 @@ function MainApp() {
   const [authRole, setAuthRole] = useState<UserRole>(() => {
     if (typeof window !== 'undefined') {
       const deep = parseDeepLinkParams(window.location.search);
-      if (deep.applicationId) return 'guardian';
+      if (deep.appCode || deep.applicationId) return 'guardian';
     }
     return 'tutor';
   });
@@ -295,6 +301,27 @@ function MainApp() {
     void loadPublicTuitions().then(async (list) => {
       const deep = parseDeepLinkParams(window.location.search);
 
+      if (deep.appCode) {
+        setAuthModalOpen(false);
+        setDeepLinkAppOpen(true);
+        setDeepLinkAppLoading(true);
+        setDeepLinkAppError(null);
+        try {
+          const { app: foundApp } = await fetchApplicationByShortCode(deep.appCode);
+          if (!foundApp) {
+            setDeepLinkAppError('This approval link is invalid or expired.');
+          } else {
+            setDeepLinkApp(foundApp);
+            setNowMs(Date.now());
+          }
+        } catch {
+          setDeepLinkAppError('Could not load application details.');
+        } finally {
+          setDeepLinkAppLoading(false);
+        }
+        return;
+      }
+
       if (deep.applicationId && deep.guardianPhoneKey) {
         setAuthModalOpen(false);
         setDeepLinkAppOpen(true);
@@ -309,6 +336,7 @@ function MainApp() {
             setDeepLinkAppError('This approval link is invalid or expired.');
           } else {
             setDeepLinkApp(foundApp);
+            setNowMs(Date.now());
           }
         } catch {
           setDeepLinkAppError('Could not load application details.');
@@ -386,21 +414,9 @@ function MainApp() {
         setTutorApplications(tApps);
 
         if (tProf && tProf.cooldownUntilMs > 0) {
-          const check = computeCooldownState(
-            tApps.map((a) => ({
-              id: a.id,
-              status: a.status,
-              createdAtMs: a.createdAtMs ?? 0,
-              tuitionTitle: a.tuitionTitle,
-            })),
-            tProf.cooldownUntilMs,
-            Date.now()
-          );
-          if (check.reason === 'declined_reset') {
-            await updateTutorCooldown(tutorSession.uid, 0, '').catch(() => undefined);
-            if (!cancelled) {
-              setOwnTutorProfile({ ...tProf, cooldownUntilMs: 0, activeApplicationId: '' });
-            }
+          await updateTutorCooldown(tutorSession.uid, 0, '').catch(() => undefined);
+          if (!cancelled) {
+            setOwnTutorProfile({ ...tProf, cooldownUntilMs: 0, activeApplicationId: '' });
           }
         }
       } catch (err) {
@@ -498,7 +514,7 @@ function MainApp() {
   }, [tutorApplications, ownTutorProfile, nowMs]);
 
   const hasActiveContactTimer = useMemo(() => {
-    const check = (apps: TuitionApplication[]) =>
+    const checkAccepted = (apps: TuitionApplication[]) =>
       apps.some(
         (a) =>
           a.status === 'accepted' &&
@@ -506,8 +522,20 @@ function MainApp() {
           typeof a.contactWindowUntilMs === 'number' &&
           a.contactWindowUntilMs > nowMs
       );
-    return check(tutorApplications) || check(guardianApplications);
-  }, [tutorApplications, guardianApplications, nowMs]);
+    const checkPendingApproval = (apps: TuitionApplication[]) =>
+      apps.some(
+        (a) =>
+          a.status === 'pending' &&
+          typeof a.createdAtMs === 'number' &&
+          a.createdAtMs + 24 * 60 * 60 * 1000 > nowMs
+      );
+    return (
+      checkAccepted(tutorApplications) ||
+      checkAccepted(guardianApplications) ||
+      checkPendingApproval(guardianApplications) ||
+      Boolean(deepLinkAppOpen && deepLinkApp && checkPendingApproval([deepLinkApp]))
+    );
+  }, [tutorApplications, guardianApplications, deepLinkAppOpen, deepLinkApp, nowMs]);
 
   useEffect(() => {
     if (!cooldown.locked && !hasActiveContactTimer) return;
@@ -991,7 +1019,7 @@ function MainApp() {
           t.id === app.tuitionId
             ? {
                 ...t,
-                status: 'matched',
+                status: 'closed',
                 acceptedTutorId: app.tutorId,
                 contactConfirmed: Boolean(patch.contactConfirmed),
               }
@@ -1039,17 +1067,18 @@ function MainApp() {
     if (!activeTutor) {
       throw new Error('Could not load your tutor profile. Please try again.');
     }
-    const { id: appId, cooldownUntilMs } = await submitTuitionApplication({
+    const { id: appId, appCode } = await submitTuitionApplication({
       tuition,
       tutor: activeTutor,
       message,
     });
-    // Fire-and-forget SMS notification to guardian with one-click approval link
+    // Fire-and-forget SMS notification to guardian with short one-click approval link
     void fetchGuardianPhoneForSms(tuition.guardianPhoneKey, tuition.id).then((gPhone) => {
       if (!gPhone) return;
       void notifyGuardianNewApplication({
         guardianPhone: gPhone,
         applicationId: appId,
+        appCode,
         guardianPhoneKey: tuition.guardianPhoneKey,
         tuitionCode: getTuitionCode(tuition),
         tutorName: activeTutor.name,
@@ -1058,7 +1087,8 @@ function MainApp() {
     });
     const updatedApps = await fetchTutorApplications(tutorSession.uid);
     setTutorApplications(updatedApps);
-    setOwnTutorProfile({ ...activeTutor, cooldownUntilMs });
+    setOwnTutorProfile({ ...activeTutor, cooldownUntilMs: 0, activeApplicationId: '' });
+    void loadPublicTuitions();
     setNowMs(Date.now());
     showToast('Application sent.');
   };
@@ -1091,7 +1121,7 @@ function MainApp() {
           p.id === app.tuitionId
             ? {
                 ...p,
-                status: 'matched',
+                status: 'closed',
                 acceptedTutorId: app.tutorId,
                 contactWindowUntilMs: result.contactWindowUntilMs,
                 contactConfirmed: false,
@@ -1126,8 +1156,8 @@ function MainApp() {
       decision === 'accepted'
         ? result.tutorPhoneShared
           ? `Accepted! Tutor mobile: ${result.tutorPhoneShared}`
-          : 'Accepted! Tuition matched.'
-        : 'Declined & tutor cooldown reset.'
+          : 'Accepted! Tuition closed.'
+        : 'Application declined.'
     );
   };
 
@@ -1172,7 +1202,7 @@ function MainApp() {
     app: TuitionApplication,
     decision: 'accepted' | 'declined'
   ) => {
-    const result = await respondToApplication(app, decision);
+    const result = await respondToApplication(app, decision, undefined, { allowExpired: true });
     setAdminApps((prev) =>
       prev.map((item) => (item.id === app.id ? { ...item, ...result } : item))
     );
@@ -1180,7 +1210,7 @@ function MainApp() {
       setAdminTuitions((prev) =>
         prev.map((t) =>
           t.id === app.tuitionId
-            ? { ...t, status: 'matched', acceptedTutorId: app.tutorId }
+            ? { ...t, status: 'closed', acceptedTutorId: app.tutorId }
             : t
         )
       );
@@ -1321,6 +1351,7 @@ function MainApp() {
             nowMs={nowMs}
             hasCompleteTutorProfile={hasCompleteTutorProfile}
             isSignedIn={Boolean(tutorSession)}
+            isGuardianSignedIn={Boolean(guardianSession && !tutorSession)}
             searchQuery={searchQuery}
             onClearSearch={() => setSearchQuery('')}
             userLocation={userLocation}
@@ -1476,11 +1507,16 @@ function MainApp() {
         loading={deepLinkAppLoading}
         error={deepLinkAppError}
         application={deepLinkApp}
+        nowMs={nowMs}
         onClose={() => {
           setDeepLinkAppOpen(false);
           setDeepLinkApp(null);
           setDeepLinkAppError(null);
-          if (typeof window !== 'undefined' && window.location.search.includes('app=')) {
+          if (
+            typeof window !== 'undefined' &&
+            (window.location.search.includes('app=') ||
+              /[?&]a=/.test(window.location.search))
+          ) {
             window.history.replaceState({}, '', window.location.pathname);
           }
         }}

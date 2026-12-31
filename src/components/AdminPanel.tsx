@@ -61,6 +61,7 @@ import {
   buildApplicationForwardText,
   buildApplicationShareUrl,
   buildAutoTuitionTitle,
+  buildShortApplicationShareUrl,
   buildTuitionForwardText,
   buildTuitionShareUrl,
   formatCurrencyBDT,
@@ -248,9 +249,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const openAppForward = async (app: TuitionApplication) => {
-    const shareUrl = buildApplicationShareUrl(app.id, app.guardianPhoneKey);
+    const shareUrl = app.appCode
+      ? buildShortApplicationShareUrl(app.appCode)
+      : buildApplicationShareUrl(app.id, app.guardianPhoneKey);
     const defaultMessage = buildApplicationForwardText({
       id: app.id,
+      appCode: app.appCode,
       tuitionCode: app.tuitionCode,
       guardianPhoneKey: app.guardianPhoneKey,
       tutorName: app.tutorName,

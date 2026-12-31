@@ -8,7 +8,8 @@ import {
 
 export const CMC_COLLEGE_NAME = 'Chittagong Medical College' as const;
 export const ADMIN_EMAILS = ['fahiim.shahriiar@gmail.com'] as const;
-export const COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours (used for approval & contact windows)
+export const MAX_APPLICATIONS_PER_TUITION = 3 as const;
 
 export interface MinimalApplication {
   id: string;
@@ -61,47 +62,11 @@ export function maskEmail(raw: string): string {
 }
 
 export function computeCooldownState(
-  applications: MinimalApplication[],
-  explicitCooldownUntilMs: number,
-  nowMs: number
+  _applications: MinimalApplication[],
+  _explicitCooldownUntilMs: number,
+  _nowMs: number
 ): CooldownState {
-  const sorted = [...applications].sort((a, b) => b.createdAtMs - a.createdAtMs);
-  const latest = sorted[0] ?? null;
-
-  // If the most recent application was declined by the guardian, unlock immediately.
-  if (latest && latest.status === 'declined') {
-    return {
-      locked: false,
-      remainingMs: 0,
-      untilMs: 0,
-      reason: 'declined_reset',
-      activeApplication: null,
-    };
-  }
-
-  let candidateUntil = explicitCooldownUntilMs > 0 ? explicitCooldownUntilMs : 0;
-  let activeApp: MinimalApplication | null = null;
-
-  if (latest && (latest.status === 'pending' || latest.status === 'accepted')) {
-    const appExpiry = latest.createdAtMs + COOLDOWN_MS;
-    if (appExpiry > candidateUntil) {
-      candidateUntil = appExpiry;
-    }
-    if (appExpiry > nowMs) {
-      activeApp = latest;
-    }
-  }
-
-  if (candidateUntil > nowMs) {
-    return {
-      locked: true,
-      remainingMs: candidateUntil - nowMs,
-      untilMs: candidateUntil,
-      reason: 'active_24h',
-      activeApplication: activeApp ?? latest,
-    };
-  }
-
+  // Tutor application cooldown is disabled — tutors can apply to multiple tuitions freely.
   return {
     locked: false,
     remainingMs: 0,
@@ -300,23 +265,33 @@ export function matchesGenderPreference(pref: GenderPreference, tutorGender: Gen
 export interface TuitionAvailabilityLike {
   id: string;
   status: 'open' | 'matched' | 'closed';
+  acceptedTutorId?: string;
+  applicationCount?: number;
   contactWindowUntilMs?: number;
   contactConfirmed?: boolean;
 }
 
+export function isTuitionClosedOnTimeline(tuition: TuitionAvailabilityLike): boolean {
+  return (
+    (tuition.status === 'closed' || tuition.status === 'matched') &&
+    Boolean(tuition.acceptedTutorId && tuition.acceptedTutorId.trim().length > 0)
+  );
+}
+
 export function isTuitionAvailableForApply(
   tuition: TuitionAvailabilityLike,
-  nowMs: number
+  _nowMs: number
 ): boolean {
-  if (tuition.status === 'open') return true;
-  if (
-    tuition.status === 'matched' &&
-    !tuition.contactConfirmed &&
-    typeof tuition.contactWindowUntilMs === 'number' &&
-    tuition.contactWindowUntilMs > 0 &&
-    nowMs >= tuition.contactWindowUntilMs
-  ) {
-    return true;
+  if (tuition.status !== 'open') return false;
+  return (tuition.applicationCount ?? 0) < MAX_APPLICATIONS_PER_TUITION;
+}
+
+export function isTuitionVisibleOnTimeline(tuition: TuitionAvailabilityLike): boolean {
+  // Once a guardian accepts a tutor, show the post back on timeline with status "Closed".
+  if (isTuitionClosedOnTimeline(tuition)) return true;
+  // Open posts stay visible until 3 tutors have applied, then hide until guardian accepts one.
+  if (tuition.status === 'open') {
+    return (tuition.applicationCount ?? 0) < MAX_APPLICATIONS_PER_TUITION;
   }
   return false;
 }
@@ -338,17 +313,40 @@ export function isContactWindowExpired(
   );
 }
 
+export function getApprovalRemainingMs(
+  app: { status: ApplicationStatus; createdAtMs?: number },
+  nowMs: number
+): number {
+  if (app.status !== 'pending') return 0;
+  if (typeof app.createdAtMs !== 'number' || !Number.isFinite(app.createdAtMs) || app.createdAtMs <= 0) {
+    return COOLDOWN_MS;
+  }
+  return Math.max(0, app.createdAtMs + COOLDOWN_MS - nowMs);
+}
+
+export function isApprovalWindowExpired(
+  app: { status: ApplicationStatus; createdAtMs?: number },
+  nowMs: number
+): boolean {
+  if (app.status !== 'pending') return false;
+  if (typeof app.createdAtMs !== 'number' || !Number.isFinite(app.createdAtMs) || app.createdAtMs <= 0) {
+    return false;
+  }
+  return nowMs >= app.createdAtMs + COOLDOWN_MS;
+}
+
 export function getVisibleTuitionsForTutor<T extends TuitionAvailabilityLike>(
   tuitions: T[],
   applications: { tuitionId: string; status: ApplicationStatus }[],
-  nowMs: number
+  _nowMs: number
 ): T[] {
   const declinedIds = new Set(
     applications.filter((a) => a.status === 'declined').map((a) => a.tuitionId)
   );
-  return tuitions.filter(
-    (job) => !declinedIds.has(job.id) && isTuitionAvailableForApply(job, nowMs)
-  );
+  return tuitions.filter((job) => {
+    if (isTuitionClosedOnTimeline(job)) return true;
+    return !declinedIds.has(job.id) && isTuitionVisibleOnTimeline(job);
+  });
 }
 
 export function toTelHref(rawPhone: string): string {
@@ -388,14 +386,20 @@ export function buildTuitionForwardText(tuition: {
 
 export function buildApplicationForwardText(app: {
   id: string;
+  appCode?: string;
   tuitionCode?: string;
   guardianPhoneKey: string;
   tutorName: string;
   tutorYear: string;
 }): string {
-  const url = buildApplicationShareUrl(app.id, app.guardianPhoneKey);
-  const codeTag = app.tuitionCode ? ` #${app.tuitionCode.toUpperCase()}` : '';
-  return `CMC Tutors${codeTag}: ${app.tutorName} (${app.tutorYear}) applied to your tuition. View & approve: ${url}`;
+  const url =
+    app.appCode && isValidTuitionCode(app.appCode)
+      ? buildShortApplicationShareUrl(app.appCode)
+      : buildApplicationShareUrl(app.id, app.guardianPhoneKey);
+  const codeTag = app.tuitionCode ? ` ${app.tuitionCode.trim().toUpperCase().replace(/^#/, '')}` : '';
+  const yearTag = app.tutorYear?.trim() ? ` (${app.tutorYear.trim()})` : '';
+  const name = app.tutorName.trim() || 'A CMC tutor';
+  return `CMC Tutors: ${name}${yearTag} applied to your tuition${codeTag}. View & approve: ${url}`;
 }
 
 export const PUBLIC_SITE_URL = 'https://cmctutors.vercel.app' as const;
@@ -455,6 +459,10 @@ export function buildTuitionShareUrl(tuitionId: string, tuitionCode?: string): s
   return `${PUBLIC_SITE_URL}/?tuition=${safeId}`;
 }
 
+export function buildShortApplicationShareUrl(appCode: string): string {
+  return `${PUBLIC_SITE_URL}/?a=${encodeURIComponent(appCode.trim().toUpperCase())}`;
+}
+
 export function buildApplicationShareUrl(applicationId: string, guardianPhoneKey: string): string {
   const safeApp = encodeURIComponent(applicationId.trim());
   const safeKey = encodeURIComponent(guardianPhoneKey.trim());
@@ -464,6 +472,7 @@ export function buildApplicationShareUrl(applicationId: string, guardianPhoneKey
 export interface DeepLinkParams {
   tuitionId: string | null;
   tuitionCode: string | null;
+  appCode: string | null;
   applicationId: string | null;
   guardianPhoneKey: string | null;
 }
@@ -476,12 +485,14 @@ export function parseDeepLinkParams(search: string): DeepLinkParams {
 
   const rawTuition = params.get('tuition')?.trim() ?? '';
   const rawCode = (params.get('c') || params.get('code') || '').trim();
+  const rawAppCode = params.get('a')?.trim() ?? '';
   const rawApp = params.get('app')?.trim() ?? '';
   const rawG = params.get('g')?.trim() ?? '';
 
   return {
     tuitionId: idPattern.test(rawTuition) ? rawTuition : null,
     tuitionCode: codePattern.test(rawCode) ? rawCode.toUpperCase() : null,
+    appCode: codePattern.test(rawAppCode) ? rawAppCode.toUpperCase() : null,
     applicationId: idPattern.test(rawApp) ? rawApp : null,
     guardianPhoneKey: gKeyPattern.test(rawG) ? rawG : null,
   };

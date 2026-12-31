@@ -40,7 +40,9 @@ import {
   buildTuitionShareUrl,
   formatCurrencyBDT,
   formatRemainingTime,
+  getApprovalRemainingMs,
   getTuitionCode,
+  isApprovalWindowExpired,
   isContactWindowExpired,
   normalizeBdPhone,
   toTelHref,
@@ -346,9 +348,12 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Could not update application. Please try again.';
-      const clean = msg.startsWith('{')
-        ? 'Could not save decision to Firebase. Please retry.'
-        : msg;
+      const clean =
+        msg === 'APPROVAL_EXPIRED'
+          ? 'Approval window expired (24h). Contact option is no longer available.'
+          : msg.startsWith('{') || msg.includes('permission-denied') || msg.includes('insufficient permissions')
+          ? 'Could not save decision. It may have already been responded to or expired.'
+          : msg;
       setActionError(clean);
     } finally {
       setActionBusyId(null);
@@ -1045,6 +1050,9 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                 ) : (
                   filteredApplications.map((app) => {
                     const isAccepted = app.status === 'accepted';
+                    const isPending = app.status === 'pending';
+                    const approvalExpired = isPending && isApprovalWindowExpired(app, nowMs);
+                    const approvalRemainingMs = isPending ? getApprovalRemainingMs(app, nowMs) : 0;
                     const contactExpired = isContactWindowExpired(app, nowMs);
                     const remainingMs =
                       isAccepted &&
@@ -1172,7 +1180,24 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                           </p>
                         )}
 
-                        {hasOtherAccepted && (
+                        {isPending && (
+                          <div
+                            className={`rounded-xl px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                              approvalExpired
+                                ? 'bg-red-500/10 text-red-800'
+                                : 'bg-amber-500/10 text-amber-900'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5 font-medium">
+                              <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              {approvalExpired
+                                ? 'Approval window expired (24h) — contact option unavailable'
+                                : `Approve within 24h: ${formatRemainingTime(approvalRemainingMs)}`}
+                            </span>
+                          </div>
+                        )}
+
+                        {hasOtherAccepted && !approvalExpired && (
                           <div className="rounded-xl px-3.5 py-2 text-xs bg-amber-500/12 text-amber-900 flex items-center gap-2">
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                             <span>Another tutor is already accepted for this tuition.</span>
@@ -1215,6 +1240,10 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                             <p className="text-xs font-medium text-[var(--accent)]">
                               Accepted — tutor mobile pending
                             </p>
+                          ) : approvalExpired ? (
+                            <p className="text-xs font-medium text-red-800">
+                              Contact option expired after 24 hours without approval.
+                            </p>
                           ) : (
                             <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
                               <Lock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1222,7 +1251,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                             </p>
                           )}
 
-                          {app.status === 'pending' && (
+                          {app.status === 'pending' && !approvalExpired && (
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
@@ -1431,14 +1460,37 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                   <div className="glass-panel rounded-2xl p-4 text-xs font-medium text-[var(--accent)]">
                     Accepted — tutor mobile pending
                   </div>
+                ) : profileApp.status === 'pending' && isApprovalWindowExpired(profileApp, nowMs) ? (
+                  <div
+                    role="alert"
+                    className="rounded-2xl p-4 text-xs font-medium bg-red-50/90 border border-red-300/70 text-red-800 flex items-start gap-2"
+                  >
+                    <Clock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>
+                      Approval window expired (24h). Contact option for this tutor is no longer available.
+                    </span>
+                  </div>
                 ) : (
-                  <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-                    <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>{t.guardianDash.phoneHiddenNote}</span>
-                  </p>
+                  <div className="space-y-2.5">
+                    {profileApp.status === 'pending' && (
+                      <div className="rounded-xl px-3.5 py-2.5 text-xs bg-amber-500/12 text-amber-950 flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Approve within 24h</span>
+                        </span>
+                        <span className="font-mono-nums font-bold">
+                          {formatRemainingTime(getApprovalRemainingMs(profileApp, nowMs))}
+                        </span>
+                      </div>
+                    )}
+                    <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                      <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t.guardianDash.phoneHiddenNote}</span>
+                    </p>
+                  </div>
                 )}
 
-                {profileApp.status === 'pending' && (
+                {profileApp.status === 'pending' && !isApprovalWindowExpired(profileApp, nowMs) && (
                   <div className="flex items-center gap-3">
                     <button
                       type="button"

@@ -124,6 +124,7 @@ export interface TuitionPost {
   locationNearestArea?: string;
   contactWindowUntilMs?: number;
   contactConfirmed?: boolean;
+  applicationCount?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
   createdAtMs?: number;
@@ -172,6 +173,7 @@ export interface TuitionPostInput {
 
 export interface TuitionApplication {
   id: string;
+  appCode?: string;
   tuitionId: string;
   tuitionCode?: string;
   tuitionTitle: string;

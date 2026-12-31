@@ -16,9 +16,10 @@ import {
   buildTuitionShareUrl,
   CooldownState,
   formatCurrencyBDT,
-  formatRemainingTime,
   getTuitionCode,
   getVisibleTuitionsForTutor,
+  isTuitionClosedOnTimeline,
+  MAX_APPLICATIONS_PER_TUITION,
 } from '../utils/rules';
 import { DetectedLocation } from '../utils/location';
 import { ShareLinkBar } from './ShareLinkBar';
@@ -28,10 +29,11 @@ interface TuitionBoardProps {
   tuitions: TuitionPost[];
   applications: TuitionApplication[];
   appliedTuitionIds: Set<string>;
-  cooldown: CooldownState;
+  cooldown?: CooldownState;
   nowMs: number;
   hasCompleteTutorProfile: boolean;
   isSignedIn: boolean;
+  isGuardianSignedIn?: boolean;
   searchQuery: string;
   onClearSearch: () => void;
   userLocation: DetectedLocation | null;
@@ -49,10 +51,10 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
   tuitions,
   applications,
   appliedTuitionIds,
-  cooldown,
   nowMs,
   hasCompleteTutorProfile,
   isSignedIn,
+  isGuardianSignedIn = false,
   searchQuery,
   onClearSearch,
   userLocation,
@@ -127,6 +129,11 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
   const handleOpenApply = (job: TuitionPost) => {
     setApplyError(null);
     if (!isSignedIn) {
+      if (isGuardianSignedIn) {
+        setDetailOnly(false);
+        setSelectedTuition(job);
+        return;
+      }
       onRequireAuth();
       return;
     }
@@ -135,7 +142,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
       setSelectedTuition(job);
       return;
     }
-    if (cooldown.locked || appliedTuitionIds.has(job.id)) {
+    if (isTuitionClosedOnTimeline(job) || appliedTuitionIds.has(job.id)) {
       return;
     }
     setDetailOnly(false);
@@ -151,7 +158,16 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
       setSelectedTuition(null);
       setDetailOnly(false);
     } catch (err) {
-      setApplyError(err instanceof Error ? err.message : 'Failed to apply.');
+      const raw = err instanceof Error ? err.message : '';
+      if (raw === 'TUITION_CLOSED') {
+        setApplyError('This tuition is already closed.');
+      } else if (raw === 'TUITION_FULL') {
+        setApplyError('This tuition has already reached the maximum of 3 applicants.');
+      } else if (raw.startsWith('{') || raw.includes('permission-denied') || raw.includes('insufficient permissions')) {
+        setApplyError('Could not submit application right now. Please sign in again or retry.');
+      } else {
+        setApplyError(raw || 'Failed to apply. Please try again.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -187,41 +203,10 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
   };
 
   const selectedAlreadyApplied = selectedTuition ? appliedTuitionIds.has(selectedTuition.id) : false;
+  const selectedClosed = selectedTuition ? isTuitionClosedOnTimeline(selectedTuition) : false;
 
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-8 space-y-4 sm:space-y-5">
-      {/* 24-hour Cooldown Live Banner */}
-      {cooldown.locked && (
-        <div
-          role="status"
-          className="glass-panel-strong rounded-2xl p-4 sm:p-5 border-amber-500/35 bg-amber-100/45 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-        >
-          <div className="flex items-start gap-2.5">
-            <Clock className="w-5 h-5 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
-            <div className="space-y-0.5">
-              <p className="text-sm font-medium text-amber-950">
-                {t.tuitionBoard.cooldownTitle}
-              </p>
-              <p className="text-xs text-amber-900">
-                {t.tuitionBoard.cooldownDeclineNote}
-              </p>
-            </div>
-          </div>
-          <div className="text-left sm:text-right shrink-0">
-            <p className="text-xs text-amber-900">{t.tuitionBoard.cooldownDesc}</p>
-            <p className="font-mono-nums text-2xl font-semibold text-amber-950">
-              {formatRemainingTime(cooldown.remainingMs)}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {cooldown.reason === 'declined_reset' && (
-        <div className="glass-panel rounded-2xl px-4 py-3 text-sm text-[var(--accent)] font-medium">
-          {t.tutorDash.cooldownResetBadge}
-        </div>
-      )}
-
       {/* Full-Width Single-Row Filter Bar — Area, Subject, Gender (zero horizontal scroll) */}
       <div className="w-full space-y-2">
         <div className="glass-panel rounded-2xl p-1.5 sm:p-2 grid grid-cols-3 gap-1.5 sm:gap-2.5 w-full">
@@ -344,7 +329,8 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {filtered.map((job) => {
             const alreadyApplied = appliedTuitionIds.has(job.id);
-            const disabled = alreadyApplied || cooldown.locked;
+            const isClosed = isTuitionClosedOnTimeline(job);
+            const appCount = Math.min(job.applicationCount ?? 0, MAX_APPLICATIONS_PER_TUITION);
             const studentG = formatStudentGender(job.studentGender);
             const recommended = isRecommended(job);
 
@@ -363,16 +349,20 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                       <span className="font-mono-nums text-[11px] font-medium text-[var(--text-muted)]">
                         #{getTuitionCode(job)}
                       </span>
-                      {recommended && (
+                      {recommended && !isClosed && (
                         <span className="text-[11px] font-medium text-[var(--accent)]">
                           {bn ? 'সেরা ম্যাচ' : 'Match'}
                         </span>
                       )}
-                      {job.status === 'matched' && (
-                        <span className="text-[11px] font-medium text-amber-800">
-                          {bn ? 'পুনরায় উন্মুক্ত' : 'Re-opened'}
+                      {isClosed ? (
+                        <span className="text-[11px] font-semibold text-rose-700">
+                          Closed
                         </span>
-                      )}
+                      ) : appCount > 0 ? (
+                        <span className="font-mono-nums text-[11px] font-medium text-[var(--text-muted)]">
+                          {appCount}/{MAX_APPLICATIONS_PER_TUITION}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
 
@@ -453,17 +443,19 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={disabled && isSignedIn && hasCompleteTutorProfile}
+                      disabled={isClosed || (alreadyApplied && isSignedIn && hasCompleteTutorProfile)}
                       onClick={() => handleOpenApply(job)}
-                      className={`flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap cursor-pointer ${
-                        alreadyApplied
+                      className={`flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap ${
+                        isClosed || (alreadyApplied && isSignedIn && hasCompleteTutorProfile)
                           ? 'btn-glass-3d opacity-60 text-[var(--text-muted)] cursor-not-allowed'
-                          : cooldown.locked && isSignedIn && hasCompleteTutorProfile
-                          ? 'btn-glass-3d opacity-60 text-[var(--text-muted)] cursor-not-allowed'
-                          : 'btn-glass-primary'
+                          : 'btn-glass-primary cursor-pointer'
                       }`}
                     >
-                      {alreadyApplied ? t.tuitionBoard.appliedBtn : t.tuitionBoard.applyBtn}
+                      {isClosed
+                        ? 'Closed'
+                        : alreadyApplied
+                        ? t.tuitionBoard.appliedBtn
+                        : t.tuitionBoard.applyBtn}
                     </button>
                   </div>
                 </div>
@@ -606,20 +598,30 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                 <button
                   type="button"
                   disabled={
-                    (selectedAlreadyApplied || cooldown.locked) &&
-                    isSignedIn &&
-                    hasCompleteTutorProfile
+                    selectedClosed ||
+                    (selectedAlreadyApplied && isSignedIn && hasCompleteTutorProfile)
                   }
                   onClick={() => handleOpenApply(selectedTuition)}
-                  className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-medium disabled:opacity-60 cursor-pointer"
+                  className={`w-full min-h-[46px] py-3 rounded-2xl text-sm font-medium ${
+                    selectedClosed ||
+                    (selectedAlreadyApplied && isSignedIn && hasCompleteTutorProfile)
+                      ? 'btn-glass-3d opacity-60 text-[var(--text-muted)] cursor-not-allowed'
+                      : 'btn-glass-primary cursor-pointer'
+                  }`}
                 >
-                  {selectedAlreadyApplied ? t.tuitionBoard.appliedBtn : t.tuitionBoard.applyBtn}
+                  {selectedClosed
+                    ? 'Closed'
+                    : selectedAlreadyApplied
+                    ? t.tuitionBoard.appliedBtn
+                    : t.tuitionBoard.applyBtn}
                 </button>
               </div>
             ) : !hasCompleteTutorProfile ? (
               <div className="space-y-4">
                 <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                  Sign in or create a tutor account to apply immediately. No ID verification required.
+                  {isGuardianSignedIn
+                    ? 'You are currently signed in as a Guardian. Only CMC Tutor accounts can apply for tuitions. Switch to a Tutor account to apply.'
+                    : 'Sign in or create a tutor account to apply immediately. No ID verification required.'}
                 </p>
                 <button
                   type="button"
@@ -629,7 +631,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                   }}
                   className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-medium cursor-pointer"
                 >
-                  Sign In / Register
+                  {isGuardianSignedIn ? 'Switch to Tutor Sign In' : 'Sign In / Register'}
                 </button>
               </div>
             ) : (

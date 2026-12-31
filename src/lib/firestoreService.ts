@@ -46,13 +46,17 @@ import {
   isValidPin,
 } from '../utils/cryptoAuth';
 import {
+  buildAutoTuitionTitle,
   CMC_COLLEGE_NAME,
   COOLDOWN_MS,
+  MAX_APPLICATIONS_PER_TUITION,
   computeAutoVerificationState,
   generateTuitionCode,
   getTuitionCode,
   hasVerificationDocument,
-  isTuitionAvailableForApply,
+  isApprovalWindowExpired,
+  isTuitionClosedOnTimeline,
+  isTuitionVisibleOnTimeline,
   isValidBdPhone,
   isValidEmail,
   isValidTuitionCode,
@@ -680,11 +684,10 @@ export async function updateTutorVerificationAdmin(
 
 export async function fetchOpenTuitions(): Promise<TuitionPost[]> {
   try {
-    const now = Date.now();
     const q = query(
       collection(db, 'tuitions'),
-      where('status', 'in', ['open', 'matched']),
-      limit(60)
+      where('status', 'in', ['open', 'matched', 'closed']),
+      limit(80)
     );
     const snap = await getDocs(q);
     return snap.docs
@@ -693,8 +696,13 @@ export async function fetchOpenTuitions(): Promise<TuitionPost[]> {
         const data = d.data() as TuitionPost;
         return { ...data, createdAtMs: toMillis(data.createdAt) };
       })
-      .filter((job) => isTuitionAvailableForApply(job, now))
-      .sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+      .filter((job) => isTuitionVisibleOnTimeline(job))
+      .sort((a, b) => {
+        const aClosed = isTuitionClosedOnTimeline(a) ? 1 : 0;
+        const bClosed = isTuitionClosedOnTimeline(b) ? 1 : 0;
+        if (aClosed !== bClosed) return aClosed - bClosed;
+        return (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0);
+      });
   } catch (error) {
     console.warn('Open tuitions query fallback:', error);
     return [];
@@ -848,6 +856,7 @@ export async function createTuitionPost(
     acceptedTutorId: '',
     contactWindowUntilMs: 0,
     contactConfirmed: false,
+    applicationCount: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -1040,41 +1049,89 @@ export async function submitTuitionApplication(params: {
   tuition: TuitionPost;
   tutor: TutorProfile;
   message: string;
-}): Promise<{ id: string; cooldownUntilMs: number }> {
+}): Promise<{ id: string; appCode: string; cooldownUntilMs: number; applicationCount: number }> {
   const id = `app_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const notifId = `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const cooldownUntilMs = Date.now() + COOLDOWN_MS;
-  const gKey = params.tuition.guardianPhoneKey;
+  const appCode = generateTuitionCode(5);
+  const expiresAtMs = Date.now() + COOLDOWN_MS;
+  const gKey = (params.tuition.guardianPhoneKey ?? '').trim();
+  if (!/^g_[a-f0-9]{32}$/.test(gKey)) {
+    throw new Error('This tuition post is missing guardian contact metadata and cannot accept applications.');
+  }
+
+  // Enforce latest live tuition status & 3-applicant cap before writing
+  const tuitionSnap = await getDoc(doc(db, 'tuitions', params.tuition.id)).catch(() => null);
+  let currentCount = Math.max(0, Math.round(params.tuition.applicationCount ?? 0));
+  if (tuitionSnap?.exists()) {
+    const liveData = tuitionSnap.data() as TuitionPost;
+    if (isTuitionClosedOnTimeline(liveData) || liveData.status === 'closed') {
+      throw new Error('TUITION_CLOSED');
+    }
+    currentCount = Math.max(0, Math.round(liveData.applicationCount ?? 0));
+    if (currentCount >= MAX_APPLICATIONS_PER_TUITION) {
+      throw new Error('TUITION_FULL');
+    }
+  } else if (currentCount >= MAX_APPLICATIONS_PER_TUITION) {
+    throw new Error('TUITION_FULL');
+  }
+  const nextCount = Math.min(100, currentCount + 1);
+
+  const safeClass = (params.tuition.studentClass ?? '').trim().slice(0, 60);
+  const safeSubjects = Array.isArray(params.tuition.subjects)
+    ? params.tuition.subjects.filter((s): s is string => typeof s === 'string').slice(0, 12)
+    : [];
+  const safeArea = (params.tuition.area ?? '').trim().slice(0, 80);
+  const safeTitle = (
+    (params.tuition.title ?? '').trim() ||
+    buildAutoTuitionTitle(safeClass || 'Tuition', safeSubjects, safeArea || 'Chattogram')
+  ).slice(0, 140);
+  const safeTutorName = (params.tutor.name ?? '').trim().slice(0, 100) || 'CMC Tutor';
+  const safeTutorYear = (params.tutor.year ?? '').trim().slice(0, 40);
+  const safeTutorBatch = (params.tutor.batch ?? '').trim().slice(0, 30);
+  const safeTutorCourse = (params.tutor.course ?? '').trim().slice(0, 60) || 'MBBS';
+  const safeTutorSubjects = Array.isArray(params.tutor.subjects)
+    ? params.tutor.subjects.filter((s): s is string => typeof s === 'string').slice(0, 12)
+    : [];
+  const safePreferredAreas = Array.isArray(params.tutor.preferredAreas)
+    ? params.tutor.preferredAreas.filter((s): s is string => typeof s === 'string').slice(0, 10)
+    : [];
+  const safeTuitionCode = getTuitionCode(params.tuition);
+  const safeGender = params.tutor.gender === 'female' ? 'female' : 'male';
+  const safeGenderPref =
+    params.tuition.genderPreference === 'male' || params.tuition.genderPreference === 'female'
+      ? params.tuition.genderPreference
+      : 'any';
 
   const appPayload = {
     id,
+    appCode,
     tuitionId: params.tuition.id,
-    tuitionCode: getTuitionCode(params.tuition),
-    tuitionTitle: params.tuition.title.slice(0, 140),
+    tuitionCode: safeTuitionCode,
+    tuitionTitle: safeTitle,
     guardianPhoneKey: gKey,
     tutorId: params.tutor.uid,
-    tutorName: params.tutor.name.slice(0, 100),
-    tutorYear: params.tutor.year.slice(0, 40),
-    tutorBatch: params.tutor.batch.slice(0, 30),
-    tutorCourse: params.tutor.course.slice(0, 60),
-    tutorSubjects: params.tutor.subjects.slice(0, 12),
-    tutorExperience: params.tutor.experience.slice(0, 600),
-    tutorBio: params.tutor.bio.slice(0, 800),
-    tutorPhotoUrl: params.tutor.photoUrl.slice(0, 200000),
-    tutorGender: params.tutor.gender,
-    tutorVerified: params.tutor.verified,
-    tutorPreferredAreas: params.tutor.preferredAreas.slice(0, 10),
+    tutorName: safeTutorName,
+    tutorYear: safeTutorYear,
+    tutorBatch: safeTutorBatch,
+    tutorCourse: safeTutorCourse,
+    tutorSubjects: safeTutorSubjects,
+    tutorExperience: (params.tutor.experience ?? '').slice(0, 600),
+    tutorBio: (params.tutor.bio ?? '').slice(0, 800),
+    tutorPhotoUrl: (params.tutor.photoUrl ?? '').slice(0, 200000),
+    tutorGender: safeGender,
+    tutorVerified: Boolean(params.tutor.verified),
+    tutorPreferredAreas: safePreferredAreas,
     tutorExpectedSalary: Math.max(0, Math.min(100000, Math.round(params.tutor.expectedSalary || 0))),
-    tuitionClass: params.tuition.studentClass.slice(0, 60),
-    tuitionCurriculum: params.tuition.curriculum.slice(0, 60),
-    tuitionSubjects: params.tuition.subjects.slice(0, 12),
-    tuitionArea: params.tuition.area.slice(0, 80),
-    tuitionAddressHint: params.tuition.addressHint.slice(0, 160),
+    tuitionClass: safeClass,
+    tuitionCurriculum: (params.tuition.curriculum ?? '').slice(0, 60),
+    tuitionSubjects: safeSubjects,
+    tuitionArea: safeArea,
+    tuitionAddressHint: (params.tuition.addressHint ?? '').slice(0, 160),
     tuitionDaysPerWeek: Math.max(1, Math.min(7, Math.round(params.tuition.daysPerWeek || 3))),
-    tuitionDuration: params.tuition.duration.slice(0, 40),
+    tuitionDuration: (params.tuition.duration ?? '').slice(0, 40),
     tuitionSalary: Math.max(0, Math.min(200000, Math.round(params.tuition.salary || 0))),
-    tuitionGenderPref: params.tuition.genderPreference,
-    tuitionNotes: params.tuition.notes.slice(0, 600),
+    tuitionGenderPref: safeGenderPref,
+    tuitionNotes: (params.tuition.notes ?? '').slice(0, 600),
     ...(params.tuition.studentGender ? { tuitionStudentGender: params.tuition.studentGender } : {}),
     ...(params.tuition.studentSchool
       ? { tuitionStudentSchool: params.tuition.studentSchool.slice(0, 100) }
@@ -1091,7 +1148,7 @@ export async function submitTuitionApplication(params: {
     ...(typeof params.tuition.numberOfStudents === 'number'
       ? { tuitionNumberOfStudents: Math.max(1, Math.min(10, Math.round(params.tuition.numberOfStudents))) }
       : {}),
-    message: params.message.trim().slice(0, 500),
+    message: (params.message ?? '').trim().slice(0, 500),
     status: 'pending' as const,
     tutorPhoneShared: '',
     guardianPhoneShared: '',
@@ -1111,29 +1168,52 @@ export async function submitTuitionApplication(params: {
     batch.set(doc(db, 'tutor_applications', params.tutor.uid, 'items', id), appPayload);
     // 3. Guardian's incoming applications
     batch.set(doc(db, 'guardian_applications', gKey, 'items', id), appPayload);
-    // 4. Real-time notification for the guardian
+    // 4. Short SMS approval lookup code (?a=CODE)
+    batch.set(doc(db, 'app_links', appCode), {
+      code: appCode,
+      applicationId: id,
+      guardianPhoneKey: gKey,
+      expiresAtMs,
+      createdAt: serverTimestamp(),
+    });
+    // 5. Real-time notification for the guardian
     batch.set(doc(db, 'guardian_notifications', gKey, 'items', notifId), {
       id: notifId,
       guardianPhoneKey: gKey,
       tuitionId: params.tuition.id,
-      tuitionTitle: params.tuition.title.slice(0, 140),
+      tuitionTitle: safeTitle,
       applicationId: id,
-      tutorName: params.tutor.name.slice(0, 100),
-      tutorYear: params.tutor.year.slice(0, 40),
-      tutorCourse: params.tutor.course.slice(0, 60),
+      tutorName: safeTutorName,
+      tutorYear: safeTutorYear,
+      tutorCourse: safeTutorCourse,
       type: 'new_application',
       read: false,
       createdAt: serverTimestamp(),
     });
-    // 5. Lock tutor for 24h cooldown
+    // 6. Keep tutor unlocked (no 24h apply cooldown)
     batch.update(doc(db, 'tutors', params.tutor.uid), {
-      cooldownUntilMs,
-      activeApplicationId: id,
+      cooldownUntilMs: 0,
+      activeApplicationId: '',
+      updatedAt: serverTimestamp(),
+    });
+    // 7. Increment applicant count on public & private tuition docs (hides at 3 applicants)
+    batch.update(doc(db, 'tuitions', params.tuition.id), {
+      applicationCount: nextCount,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'guardian_tuitions', gKey, 'posts', params.tuition.id), {
+      applicationCount: nextCount,
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
-    return { id, cooldownUntilMs };
+    return { id, appCode, cooldownUntilMs: 0, applicationCount: nextCount };
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'TUITION_CLOSED' || error.message === 'TUITION_FULL')
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.CREATE, `applications/${id}`);
   }
 }
@@ -1182,6 +1262,40 @@ export async function fetchGuardianApplicationById(
   } catch (error) {
     console.warn('Application deep-link fetch failed:', error);
     return null;
+  }
+}
+
+export async function fetchApplicationByShortCode(
+  rawCode: string
+): Promise<{ app: TuitionApplication | null; expired: boolean }> {
+  const safeCode = rawCode.trim().toUpperCase();
+  if (!/^[A-Z0-9]{4,10}$/.test(safeCode)) {
+    return { app: null, expired: false };
+  }
+  try {
+    const linkSnap = await getDoc(doc(db, 'app_links', safeCode));
+    if (!linkSnap.exists()) {
+      return { app: null, expired: false };
+    }
+    const linkData = linkSnap.data() as {
+      applicationId?: string;
+      guardianPhoneKey?: string;
+      expiresAtMs?: number;
+    };
+    if (!linkData.applicationId || !linkData.guardianPhoneKey) {
+      return { app: null, expired: false };
+    }
+    const app = await fetchGuardianApplicationById(
+      linkData.guardianPhoneKey,
+      linkData.applicationId
+    );
+    const expired = Boolean(
+      app && isApprovalWindowExpired(app, Date.now())
+    );
+    return { app, expired };
+  } catch (error) {
+    console.warn('Short link lookup failed:', error);
+    return { app: null, expired: false };
   }
 }
 
@@ -1259,8 +1373,17 @@ export async function respondToApplication(
     guardianName?: string;
     lat?: number;
     lng?: number;
-  }
+  },
+  options?: { allowExpired?: boolean }
 ): Promise<RespondApplicationResult> {
+  if (
+    decision === 'accepted' &&
+    !options?.allowExpired &&
+    isApprovalWindowExpired(application, Date.now())
+  ) {
+    throw new Error('APPROVAL_EXPIRED');
+  }
+
   const gKey = application.guardianPhoneKey;
   let gPhone = guardianContact?.phone ? normalizeBdPhone(guardianContact.phone) : '';
   let gAddress = guardianContact?.fullAddress ?? '';
@@ -1354,17 +1477,17 @@ export async function respondToApplication(
   ];
 
   if (decision === 'accepted') {
-    const tuitionMatchPatch: Record<string, unknown> = {
-      status: 'matched' as const,
+    const tuitionClosedPatch: Record<string, unknown> = {
+      status: 'closed' as const,
       acceptedTutorId: application.tutorId,
       contactWindowUntilMs,
       contactConfirmed: false,
       updatedAt: serverTimestamp(),
     };
-    ops.push({ ref: doc(db, 'tuitions', application.tuitionId), data: tuitionMatchPatch });
+    ops.push({ ref: doc(db, 'tuitions', application.tuitionId), data: tuitionClosedPatch });
     ops.push({
       ref: doc(db, 'guardian_tuitions', gKey, 'posts', application.tuitionId),
-      data: tuitionMatchPatch,
+      data: tuitionClosedPatch,
     });
   } else {
     ops.push({
@@ -1375,6 +1498,22 @@ export async function respondToApplication(
         updatedAt: serverTimestamp(),
       },
     });
+    // Free up 1 applicant slot if the tuition is still open
+    const tSnap = await getDoc(doc(db, 'tuitions', application.tuitionId)).catch(() => null);
+    if (tSnap?.exists()) {
+      const tData = tSnap.data() as TuitionPost;
+      if (tData.status === 'open') {
+        const decremented = Math.max(0, Math.round(tData.applicationCount ?? 1) - 1);
+        ops.push({
+          ref: doc(db, 'tuitions', application.tuitionId),
+          data: { applicationCount: decremented, updatedAt: serverTimestamp() },
+        });
+        ops.push({
+          ref: doc(db, 'guardian_tuitions', gKey, 'posts', application.tuitionId),
+          data: { applicationCount: decremented, updatedAt: serverTimestamp() },
+        });
+      }
+    }
   }
 
   await applyUpdatesResiliently(
@@ -1535,16 +1674,16 @@ export async function updateApplicationAdmin(
   ];
 
   if (patch.status === 'accepted') {
-    const tuitionMatchPatch: Record<string, unknown> = {
-      status: 'matched' as const,
+    const tuitionClosedPatch: Record<string, unknown> = {
+      status: 'closed' as const,
       acceptedTutorId: application.tutorId,
       contactConfirmed: Boolean(patch.contactConfirmed),
       updatedAt: serverTimestamp(),
     };
-    ops.push({ ref: doc(db, 'tuitions', application.tuitionId), data: tuitionMatchPatch });
+    ops.push({ ref: doc(db, 'tuitions', application.tuitionId), data: tuitionClosedPatch });
     ops.push({
       ref: doc(db, 'guardian_tuitions', application.guardianPhoneKey, 'posts', application.tuitionId),
-      data: tuitionMatchPatch,
+      data: tuitionClosedPatch,
     });
   } else if (patch.status === 'declined') {
     ops.push({

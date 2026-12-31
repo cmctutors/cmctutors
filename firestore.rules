@@ -16,6 +16,9 @@ service cloud.firestore {
     function isGuardianPhoneKey(key) {
       return key is string && key.matches('^g_[a-f0-9]{32}$');
     }
+    function isValidAppCode(code) {
+      return code is string && code.matches('^[A-Z0-9]{4,10}$');
+    }
     function incoming() {
       return request.resource.data;
     }
@@ -147,7 +150,7 @@ service cloud.firestore {
           'duration', 'salary', 'genderPreference', 'notes', 'status',
           'acceptedTutorId', 'studentGender', 'studentSchool', 'preferredTime',
           'salaryNegotiable', 'startDate', 'numberOfStudents', 'locationNearestArea',
-          'contactWindowUntilMs', 'contactConfirmed',
+          'contactWindowUntilMs', 'contactConfirmed', 'applicationCount',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -176,6 +179,7 @@ service cloud.firestore {
         && (!('locationNearestArea' in data) || (data.locationNearestArea is string && data.locationNearestArea.size() <= 80))
         && (!('contactWindowUntilMs' in data) || (data.contactWindowUntilMs is number && data.contactWindowUntilMs >= 0))
         && (!('contactConfirmed' in data) || data.contactConfirmed is bool)
+        && (!('applicationCount' in data) || (data.applicationCount is number && data.applicationCount >= 0 && data.applicationCount <= 100))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -196,7 +200,7 @@ service cloud.firestore {
           'studentGender', 'studentSchool', 'preferredTime', 'salaryNegotiable',
           'startDate', 'numberOfStudents', 'locationNearestArea',
           'locationLat', 'locationLng', 'locationAccuracy', 'locationCapturedAtMs',
-          'contactWindowUntilMs', 'contactConfirmed',
+          'contactWindowUntilMs', 'contactConfirmed', 'applicationCount',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -233,6 +237,7 @@ service cloud.firestore {
         && (!('locationCapturedAtMs' in data) || (data.locationCapturedAtMs is number && data.locationCapturedAtMs >= 0))
         && (!('contactWindowUntilMs' in data) || (data.contactWindowUntilMs is number && data.contactWindowUntilMs >= 0))
         && (!('contactConfirmed' in data) || data.contactConfirmed is bool)
+        && (!('applicationCount' in data) || (data.applicationCount is number && data.applicationCount >= 0 && data.applicationCount <= 100))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -247,7 +252,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'tuitionId', 'tuitionCode', 'tuitionTitle', 'guardianPhoneKey', 'tutorId',
+          'id', 'appCode', 'tuitionId', 'tuitionCode', 'tuitionTitle', 'guardianPhoneKey', 'tutorId',
           'tutorName', 'tutorYear', 'tutorBatch', 'tutorCourse',
           'tutorSubjects', 'tutorExperience', 'tutorBio', 'tutorPhotoUrl',
           'tutorGender', 'tutorVerified',
@@ -264,6 +269,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
+        && (!('appCode' in data) || isValidAppCode(data.appCode))
         && isValidId(data.tuitionId)
         && (!('tuitionCode' in data) || (data.tuitionCode is string && data.tuitionCode.matches('^[A-Z0-9]{4,10}$')))
         && data.tuitionTitle is string && data.tuitionTitle.size() <= 140
@@ -334,6 +340,16 @@ service cloud.firestore {
         && data.tutorCourse is string && data.tutorCourse.size() <= 60
         && data.type == 'new_application'
         && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAppLink(data) {
+      return data.keys().hasAll(['code', 'applicationId', 'guardianPhoneKey', 'expiresAtMs', 'createdAt'])
+        && data.keys().hasOnly(['code', 'applicationId', 'guardianPhoneKey', 'expiresAtMs', 'createdAt'])
+        && isValidAppCode(data.code)
+        && isValidId(data.applicationId)
+        && isGuardianPhoneKey(data.guardianPhoneKey)
+        && data.expiresAtMs is number && data.expiresAtMs >= 0
         && data.createdAt is timestamp;
     }
 
@@ -500,7 +516,7 @@ service cloud.firestore {
     // ---- Tuitions (Anonymized open board — NO guardian name, phone, or address) ----
     match /tuitions/{tuitionId} {
       allow get: if isValidId(tuitionId);
-      allow list: if resource.data.status in ['open', 'matched'] || isAdmin();
+      allow list: if resource.data.status in ['open', 'matched', 'closed'] || isAdmin();
       allow create: if isValidId(tuitionId)
         && isValidTuition(incoming())
         && incoming().id == tuitionId
@@ -519,7 +535,8 @@ service cloud.firestore {
             'daysPerWeek', 'duration', 'salary', 'genderPreference', 'notes',
             'studentGender', 'studentSchool', 'preferredTime', 'salaryNegotiable',
             'startDate', 'numberOfStudents', 'locationNearestArea',
-            'status', 'acceptedTutorId', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
+            'status', 'acceptedTutorId', 'contactWindowUntilMs', 'contactConfirmed',
+            'applicationCount', 'updatedAt'
           ])
         )
       );
@@ -553,7 +570,8 @@ service cloud.firestore {
             'studentGender', 'studentSchool', 'preferredTime', 'salaryNegotiable',
             'startDate', 'numberOfStudents', 'locationNearestArea',
             'locationLat', 'locationLng', 'locationAccuracy', 'locationCapturedAtMs',
-            'status', 'acceptedTutorId', 'contactWindowUntilMs', 'contactConfirmed', 'updatedAt'
+            'status', 'acceptedTutorId', 'contactWindowUntilMs', 'contactConfirmed',
+            'applicationCount', 'updatedAt'
           ])
         )
       );
@@ -699,6 +717,18 @@ service cloud.firestore {
         )
       );
       allow delete: if isAdmin() && isValidId(applicationId);
+    }
+
+    // ---- Short SMS Approval Link Lookup (No public listing) ----
+    match /app_links/{appCode} {
+      allow get: if isValidAppCode(appCode);
+      allow list: if isAdmin();
+      allow create: if isValidAppCode(appCode)
+        && isValidAppLink(incoming())
+        && incoming().code == appCode
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidAppCode(appCode);
     }
 
     // ---- Admin-Only Collection Group Access (Full Backup & Clear-All Tools) ----

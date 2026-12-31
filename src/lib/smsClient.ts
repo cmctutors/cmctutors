@@ -72,6 +72,7 @@ export async function verifyRegistrationOtp(
 export async function notifyGuardianNewApplication(params: {
   guardianPhone: string;
   applicationId: string;
+  appCode?: string;
   guardianPhoneKey: string;
   tuitionCode: string;
   tutorName: string;

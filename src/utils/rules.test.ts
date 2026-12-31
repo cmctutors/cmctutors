@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   COOLDOWN_MS,
+  MAX_APPLICATIONS_PER_TUITION,
   buildApplicationForwardText,
   buildApplicationShareUrl,
   buildAutoTuitionTitle,
+  buildShortApplicationShareUrl,
   buildTuitionForwardText,
   buildTuitionShareUrl,
   computeAutoVerificationState,
@@ -13,12 +15,16 @@ import {
   detectTripleClick,
   formatRemainingTime,
   generateTuitionCode,
+  getApprovalRemainingMs,
   getTuitionCode,
   getVisibleTuitionsForTutor,
   hasVerificationDocument,
+  isApprovalWindowExpired,
   isAuthorizedAdminEmail,
   isContactWindowExpired,
   isTuitionAvailableForApply,
+  isTuitionClosedOnTimeline,
+  isTuitionVisibleOnTimeline,
   isValidBdPhone,
   isValidEmail,
   maskEmail,
@@ -40,40 +46,17 @@ import {
 } from './cryptoAuth';
 import { findNearestChattogramArea } from './location';
 
-test('locks tutor for 24 hours immediately after applying', () => {
+test('allows tutors to apply to multiple tuitions without 24h cooldown', () => {
   const now = 1_000_000_000;
   const state = computeCooldownState(
-    [{ id: 'app-1', status: 'pending', createdAtMs: now - 60_000 }],
-    0,
-    now
-  );
-  assert.equal(state.locked, true);
-  assert.equal(state.reason, 'active_24h');
-  assert.equal(state.remainingMs, COOLDOWN_MS - 60_000);
-});
-
-test('auto-resets cooldown after 24 hours have passed', () => {
-  const now = 2_000_000_000;
-  const state = computeCooldownState(
-    [{ id: 'app-1', status: 'pending', createdAtMs: now - COOLDOWN_MS - 1_000 }],
-    now - 1_000,
-    now
-  );
-  assert.equal(state.locked, false);
-  assert.equal(state.remainingMs, 0);
-  assert.equal(state.reason, 'ready');
-});
-
-test('immediately unlocks tutor when guardian declines the latest application', () => {
-  const now = 3_000_000_000;
-  const state = computeCooldownState(
-    [{ id: 'app-2', status: 'declined', createdAtMs: now - 10_000 }],
+    [{ id: 'app-1', status: 'pending', createdAtMs: now - 1_000 }],
     now + COOLDOWN_MS,
     now
   );
   assert.equal(state.locked, false);
   assert.equal(state.remainingMs, 0);
-  assert.equal(state.reason, 'declined_reset');
+  assert.equal(state.reason, 'ready');
+  assert.equal(state.activeApplication, null);
 });
 
 test('masks phone number until guardian accepts application', () => {
@@ -230,33 +213,33 @@ test('validates tuition post input boundaries without manual title', () => {
   );
 });
 
-test('re-opens matched tuition after 24h when contact is not confirmed', () => {
+test('hides tuition after 3 applicants and shows it again as closed once accepted', () => {
   const now = 5_000_000_000;
-  assert.equal(
-    isTuitionAvailableForApply({ id: 't1', status: 'open' }, now),
-    true
-  );
-  assert.equal(
-    isTuitionAvailableForApply(
-      { id: 't2', status: 'matched', contactConfirmed: false, contactWindowUntilMs: now + 60_000 },
-      now
-    ),
-    false
-  );
-  assert.equal(
-    isTuitionAvailableForApply(
-      { id: 't3', status: 'matched', contactConfirmed: false, contactWindowUntilMs: now - 1_000 },
-      now
-    ),
-    true
-  );
-  assert.equal(
-    isTuitionAvailableForApply(
-      { id: 't4', status: 'matched', contactConfirmed: true, contactWindowUntilMs: now - 1_000 },
-      now
-    ),
-    false
-  );
+  assert.equal(MAX_APPLICATIONS_PER_TUITION, 3);
+  // Open with 0, 1, 2 applicants -> visible and applyable
+  assert.equal(isTuitionAvailableForApply({ id: 't1', status: 'open', applicationCount: 0 }, now), true);
+  assert.equal(isTuitionAvailableForApply({ id: 't1', status: 'open', applicationCount: 2 }, now), true);
+  assert.equal(isTuitionVisibleOnTimeline({ id: 't1', status: 'open', applicationCount: 2 }), true);
+
+  // Open with 3 applicants -> hidden from timeline and NOT applyable
+  assert.equal(isTuitionAvailableForApply({ id: 't2', status: 'open', applicationCount: 3 }, now), false);
+  assert.equal(isTuitionVisibleOnTimeline({ id: 't2', status: 'open', applicationCount: 3 }), false);
+
+  // Accepted/closed post (even after 3 applicants) -> visible on timeline as Closed, NOT applyable
+  const acceptedClosed = { id: 't3', status: 'closed' as const, acceptedTutorId: 'tutor_1', applicationCount: 3 };
+  assert.equal(isTuitionClosedOnTimeline(acceptedClosed), true);
+  assert.equal(isTuitionVisibleOnTimeline(acceptedClosed), true);
+  assert.equal(isTuitionAvailableForApply(acceptedClosed, now), false);
+
+  // Legacy matched post with acceptedTutorId -> also treated as Closed on timeline
+  const legacyMatched = { id: 't4', status: 'matched' as const, acceptedTutorId: 'tutor_2' };
+  assert.equal(isTuitionClosedOnTimeline(legacyMatched), true);
+  assert.equal(isTuitionVisibleOnTimeline(legacyMatched), true);
+  assert.equal(isTuitionAvailableForApply(legacyMatched, now), false);
+
+  // Manually closed without accepting a tutor -> hidden from timeline
+  assert.equal(isTuitionVisibleOnTimeline({ id: 't5', status: 'closed', acceptedTutorId: '' }), false);
+
   assert.equal(
     isContactWindowExpired(
       { status: 'accepted', contactConfirmed: false, contactWindowUntilMs: now - 500 },
@@ -273,12 +256,14 @@ test('re-opens matched tuition after 24h when contact is not confirmed', () => {
   );
 });
 
-test('hides declined tuitions from the declined tutor while keeping others visible', () => {
+test('hides declined open tuitions and 3-applicant tuitions while keeping closed accepted posts visible', () => {
   const now = 6_000_000_000;
   const tuitions = [
-    { id: 'job-1', status: 'open' as const },
-    { id: 'job-2', status: 'open' as const },
-    { id: 'job-3', status: 'matched' as const, contactConfirmed: false, contactWindowUntilMs: now - 1 },
+    { id: 'job-1', status: 'open' as const, applicationCount: 1 },
+    { id: 'job-2', status: 'open' as const, applicationCount: 2 },
+    { id: 'job-3', status: 'open' as const, applicationCount: 3 },
+    { id: 'job-4', status: 'closed' as const, acceptedTutorId: 'tutor_9', applicationCount: 3 },
+    { id: 'job-5', status: 'closed' as const, acceptedTutorId: '' },
   ];
   const visible = getVisibleTuitionsForTutor(
     tuitions,
@@ -287,7 +272,7 @@ test('hides declined tuitions from the declined tutor while keeping others visib
   );
   assert.deepEqual(
     visible.map((j) => j.id),
-    ['job-2', 'job-3']
+    ['job-2', 'job-4']
   );
 });
 
@@ -318,15 +303,29 @@ test('builds safe WhatsApp links and forward message texts', () => {
   assert.match(tuitionText, /https:\/\/cmctutors\.vercel\.app\/\?c=K4M9P/);
 
   const gKey = 'g_0123456789abcdef0123456789abcdef';
-  const appText = buildApplicationForwardText({
+  const shortAppText = buildApplicationForwardText({
+    id: 'app_42',
+    appCode: '8k2np',
+    tuitionCode: '82nzy',
+    guardianPhoneKey: gKey,
+    tutorName: 'Fahim Shahriar',
+    tutorYear: '3rd Year',
+  });
+  assert.equal(
+    shortAppText,
+    'CMC Tutors: Fahim Shahriar (3rd Year) applied to your tuition 82NZY. View & approve: https://cmctutors.vercel.app/?a=8K2NP'
+  );
+  assert.ok(shortAppText.length <= 160, `Expected single SMS <=160 chars, got ${shortAppText.length}`);
+
+  const legacyAppText = buildApplicationForwardText({
     id: 'app_42',
     tuitionCode: 'k4m9p',
     guardianPhoneKey: gKey,
     tutorName: 'Mahmud Hasan',
     tutorYear: '3rd Year',
   });
-  assert.match(appText, /Mahmud Hasan/);
-  assert.match(appText, /https:\/\/cmctutors\.vercel\.app\/\?app=app_42&g=/);
+  assert.match(legacyAppText, /Mahmud Hasan/);
+  assert.match(legacyAppText, /https:\/\/cmctutors\.vercel\.app\/\?app=app_42&g=/);
 });
 
 test('builds and sanitizes shareable tuition and application deep links', () => {
@@ -348,27 +347,62 @@ test('builds and sanitizes shareable tuition and application deep links', () => 
 
   const gKey = 'g_0123456789abcdef0123456789abcdef';
   assert.equal(
+    buildShortApplicationShareUrl('8k2np'),
+    'https://cmctutors.vercel.app/?a=8K2NP'
+  );
+  assert.equal(
     buildApplicationShareUrl('app_99_xyz', gKey),
     `https://cmctutors.vercel.app/?app=app_99_xyz&g=${gKey}`
   );
   assert.deepEqual(
-    parseDeepLinkParams(`?c=k4m9p&tuition=tuition_123_abc&app=app_99_xyz&g=${gKey}`),
+    parseDeepLinkParams(`?c=k4m9p&tuition=tuition_123_abc&a=8k2np&app=app_99_xyz&g=${gKey}`),
     {
       tuitionId: 'tuition_123_abc',
       tuitionCode: 'K4M9P',
+      appCode: '8K2NP',
       applicationId: 'app_99_xyz',
       guardianPhoneKey: gKey,
     }
   );
   // Reject malformed / injection attempts
   assert.deepEqual(
-    parseDeepLinkParams('?c=<x>&tuition=<script>&app=a/b&g=badkey'),
+    parseDeepLinkParams('?c=<x>&tuition=<script>&a=!!&app=a/b&g=badkey'),
     {
       tuitionId: null,
       tuitionCode: null,
+      appCode: null,
       applicationId: null,
       guardianPhoneKey: null,
     }
+  );
+});
+
+test('expires pending application approval after 24 hours', () => {
+  const createdAt = 10_000_000;
+  assert.equal(
+    isApprovalWindowExpired({ status: 'pending', createdAtMs: createdAt }, createdAt + 1_000),
+    false
+  );
+  assert.equal(
+    getApprovalRemainingMs({ status: 'pending', createdAtMs: createdAt }, createdAt + 1_000),
+    COOLDOWN_MS - 1_000
+  );
+  assert.equal(
+    isApprovalWindowExpired({ status: 'pending', createdAtMs: createdAt }, createdAt + COOLDOWN_MS),
+    true
+  );
+  assert.equal(
+    getApprovalRemainingMs({ status: 'pending', createdAtMs: createdAt }, createdAt + COOLDOWN_MS + 5_000),
+    0
+  );
+  // Non-pending apps are never marked approval-expired
+  assert.equal(
+    isApprovalWindowExpired({ status: 'accepted', createdAtMs: createdAt }, createdAt + COOLDOWN_MS * 2),
+    false
+  );
+  assert.equal(
+    isApprovalWindowExpired({ status: 'declined', createdAtMs: createdAt }, createdAt + COOLDOWN_MS * 2),
+    false
   );
 });
 

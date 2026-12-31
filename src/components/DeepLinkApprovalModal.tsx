@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  Clock,
   Lock,
   MessageCircle,
   PhoneCall,
@@ -9,13 +10,21 @@ import {
   X,
 } from 'lucide-react';
 import { TuitionApplication } from '../types';
-import { CMC_COLLEGE_NAME, toTelHref, toWhatsAppHref } from '../utils/rules';
+import {
+  CMC_COLLEGE_NAME,
+  formatRemainingTime,
+  getApprovalRemainingMs,
+  isApprovalWindowExpired,
+  toTelHref,
+  toWhatsAppHref,
+} from '../utils/rules';
 
 interface DeepLinkApprovalModalProps {
   open: boolean;
   loading: boolean;
   error: string | null;
   application: TuitionApplication | null;
+  nowMs?: number;
   onClose: () => void;
   onRespond: (
     app: TuitionApplication,
@@ -28,6 +37,7 @@ export const DeepLinkApprovalModal: React.FC<DeepLinkApprovalModalProps> = ({
   loading,
   error,
   application,
+  nowMs,
   onClose,
   onRespond,
 }) => {
@@ -56,16 +66,28 @@ export const DeepLinkApprovalModal: React.FC<DeepLinkApprovalModalProps> = ({
     try {
       await onRespond(application, decision);
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : 'Could not update application. Please try again.'
-      );
+      const raw = err instanceof Error ? err.message : '';
+      if (raw === 'APPROVAL_EXPIRED') {
+        setActionError('Approval window expired (24h). Contact option is no longer available.');
+      } else if (raw.startsWith('{') || raw.includes('permission-denied') || raw.includes('insufficient permissions')) {
+        setActionError('Could not update application. It may have already been responded to or expired.');
+      } else {
+        setActionError(raw || 'Could not update application. Please try again.');
+      }
     } finally {
       setBusy(null);
     }
   };
 
+  const currentMs = nowMs ?? Date.now();
   const isAccepted = application?.status === 'accepted';
   const isDeclined = application?.status === 'declined';
+  const isPending = application?.status === 'pending';
+  const approvalExpired = Boolean(
+    application && isPending && isApprovalWindowExpired(application, currentMs)
+  );
+  const approvalRemainingMs =
+    application && isPending ? getApprovalRemainingMs(application, currentMs) : 0;
   const telHref = application ? toTelHref(application.tutorPhoneShared) : '';
   const waHref = application
     ? toWhatsAppHref(
@@ -217,11 +239,32 @@ export const DeepLinkApprovalModal: React.FC<DeepLinkApprovalModalProps> = ({
               <div className="glass-subtle rounded-2xl p-4 text-xs text-[var(--text-secondary)]">
                 This application has been declined.
               </div>
+            ) : approvalExpired ? (
+              <div
+                role="alert"
+                className="rounded-2xl p-4 text-xs font-medium bg-red-50/90 border border-red-300/70 text-red-800 flex items-start gap-2"
+              >
+                <Clock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  Approval window expired (24h). Contact option for this tutor is no longer available.
+                </span>
+              </div>
             ) : (
-              <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-                <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Tutor mobile number unlocks immediately after you accept.</span>
-              </p>
+              <div className="space-y-2.5">
+                <div className="rounded-xl px-3.5 py-2.5 text-xs bg-amber-500/12 text-amber-950 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Approve within 24h</span>
+                  </span>
+                  <span className="font-mono-nums font-bold">
+                    {formatRemainingTime(approvalRemainingMs)}
+                  </span>
+                </div>
+                <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                  <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Tutor mobile number unlocks immediately after you accept.</span>
+                </p>
+              </div>
             )}
 
             {actionError && (
@@ -233,7 +276,7 @@ export const DeepLinkApprovalModal: React.FC<DeepLinkApprovalModalProps> = ({
               </p>
             )}
 
-            {!isAccepted && !isDeclined && (
+            {!isAccepted && !isDeclined && !approvalExpired && (
               <div className="flex items-center gap-3">
                 <button
                   type="button"

@@ -126,6 +126,7 @@
         "locationNearestArea": { "type": "string", "maxLength": 80 },
         "contactWindowUntilMs": { "type": "number" },
         "contactConfirmed": { "type": "boolean" },
+        "applicationCount": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -187,6 +188,7 @@
         "locationCapturedAtMs": { "type": "number" },
         "contactWindowUntilMs": { "type": "number" },
         "contactConfirmed": { "type": "boolean" },
+        "applicationCount": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -218,6 +220,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appCode": { "type": "string", "maxLength": 10, "pattern": "^[A-Z0-9]{4,10}$" },
         "tuitionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "tuitionCode": { "type": "string", "maxLength": 10, "pattern": "^[A-Z0-9]{4,10}$" },
         "tuitionTitle": { "type": "string", "maxLength": 140 },
@@ -355,6 +358,19 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["bn", "en", "updatedAt"]
+    },
+    "AppLink": {
+      "title": "AppLink",
+      "description": "Immutable short code mapping for single-SMS guardian approval links (?a=CODE).",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 10, "pattern": "^[A-Z0-9]{4,10}$" },
+        "applicationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guardianPhoneKey": { "type": "string", "maxLength": 64, "pattern": "^g_[a-f0-9]{32}$" },
+        "expiresAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "applicationId", "guardianPhoneKey", "expiresAtMs", "createdAt"]
     }
   },
   "firestore": {
@@ -405,6 +421,10 @@
     "/site_config/{configId}": {
       "schema": { "$ref": "#/entities/SiteCatalog" },
       "description": "Publicly readable site catalog options editable exclusively by authorized admins."
+    },
+    "/app_links/{appCode}": {
+      "schema": { "$ref": "#/entities/AppLink" },
+      "description": "Short 5-character lookup code for one-click SMS approval links. Not publicly listable."
     }
   }
 }
