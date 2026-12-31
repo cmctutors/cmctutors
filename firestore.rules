@@ -150,6 +150,7 @@ service cloud.firestore {
           'duration', 'salary', 'genderPreference', 'notes', 'status',
           'acceptedTutorId', 'studentGender', 'studentSchool', 'preferredTime',
           'salaryNegotiable', 'startDate', 'numberOfStudents', 'locationNearestArea',
+          'locationLat', 'locationLng',
           'contactWindowUntilMs', 'contactConfirmed', 'applicationCount',
           'createdAt', 'updatedAt'
         ])
@@ -177,6 +178,8 @@ service cloud.firestore {
         && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 40))
         && (!('numberOfStudents' in data) || (data.numberOfStudents is number && data.numberOfStudents >= 1 && data.numberOfStudents <= 10))
         && (!('locationNearestArea' in data) || (data.locationNearestArea is string && data.locationNearestArea.size() <= 80))
+        && (!('locationLat' in data) || (data.locationLat is number && data.locationLat >= -90 && data.locationLat <= 90))
+        && (!('locationLng' in data) || (data.locationLng is number && data.locationLng >= -180 && data.locationLng <= 180))
         && (!('contactWindowUntilMs' in data) || (data.contactWindowUntilMs is number && data.contactWindowUntilMs >= 0))
         && (!('contactConfirmed' in data) || data.contactConfirmed is bool)
         && (!('applicationCount' in data) || (data.applicationCount is number && data.applicationCount >= 0 && data.applicationCount <= 100))
@@ -376,6 +379,13 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSmsConfig(data) {
+      return data.keys().hasAll(['enabled', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'updatedAt'])
+        && data.enabled is bool
+        && data.updatedAt is timestamp;
+    }
+
     // ---- Admins Registry ----
     match /admins/{adminId} {
       allow get: if isVerified() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
@@ -383,13 +393,14 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin() && isValidId(adminId);
     }
 
-    // ---- Dynamic Site Config (Catalog options & Bilingual UI Copy) ----
+    // ---- Dynamic Site Config (Catalog options, Bilingual UI Copy & SMS Toggle) ----
     match /site_config/{configId} {
       allow get: if isValidId(configId);
       allow list: if isAdmin();
       allow create, update: if isAdmin() && (
         (configId == 'catalog' && isValidSiteCatalog(incoming()) && incoming().updatedAt == request.time) ||
-        (configId == 'content' && isValidSiteContent(incoming()) && incoming().updatedAt == request.time)
+        (configId == 'content' && isValidSiteContent(incoming()) && incoming().updatedAt == request.time) ||
+        (configId == 'sms' && isValidSmsConfig(incoming()) && incoming().updatedAt == request.time)
       );
       allow delete: if isAdmin() && isValidId(configId);
     }
@@ -535,6 +546,7 @@ service cloud.firestore {
             'daysPerWeek', 'duration', 'salary', 'genderPreference', 'notes',
             'studentGender', 'studentSchool', 'preferredTime', 'salaryNegotiable',
             'startDate', 'numberOfStudents', 'locationNearestArea',
+            'locationLat', 'locationLng',
             'status', 'acceptedTutorId', 'contactWindowUntilMs', 'contactConfirmed',
             'applicationCount', 'updatedAt'
           ])

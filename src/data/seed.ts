@@ -115,6 +115,30 @@ export const CURRICULUMS = [
   'Admission Batch',
 ];
 
+export const DURATION_OPTIONS = ['1 Hour', '1.2 Hours', '1.5 Hours', '2 Hours'] as const;
+
+export const QUICK_START_TIMES = [
+  '16:00',
+  '17:00',
+  '17:30',
+  '18:00',
+  '18:30',
+  '19:00',
+  '19:30',
+  '20:00',
+] as const;
+
+export const PRESET_TUITION_NOTES = [
+  'Experienced tutor should apply',
+  'Monthly payment on time',
+  'Regular & punctual tutor required',
+  'HSC / Board exam focused prep',
+  'Concept clearing & weekly tests',
+  'Urgent requirement — start soon',
+  'Strong academic background preferred',
+  'Friendly & patient teaching style',
+] as const;
+
 export const DEFAULT_SITE_CATALOG = {
   sessions: [...CMC_SESSIONS],
   areas: [...CHATTOGRAM_AREAS],

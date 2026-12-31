@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Clock,
   CloudUpload,
-  Crosshair,
   Database,
   Download,
   ExternalLink,
@@ -54,6 +53,8 @@ import {
   CHATTOGRAM_AREAS,
   CURRICULUMS,
   DEFAULT_SITE_CATALOG,
+  DURATION_OPTIONS,
+  QUICK_START_TIMES,
   STUDENT_CLASSES,
   SUBJECT_OPTIONS,
 } from '../data/seed';
@@ -65,8 +66,11 @@ import {
   buildTuitionForwardText,
   buildTuitionShareUrl,
   formatCurrencyBDT,
+  formatTime12h,
   getTuitionCode,
   normalizeBdPhone,
+  normalizeDurationOption,
+  parseTimeTo24h,
   toTelHref,
   validateTuitionPostInput,
 } from '../utils/rules';
@@ -91,6 +95,8 @@ import { AdminContentEditor } from './AdminContentEditor';
 import { AdminDataTools } from './AdminDataTools';
 import { AdminForwardModal, ForwardTarget } from './AdminForwardModal';
 import { DEFAULT_SITE_CONTENT } from '../i18n/SiteContentContext';
+import { LocationPinPicker } from './LocationPinPicker';
+import { TuitionNotesPicker } from './TuitionNotesPicker';
 
 interface AdminPanelProps {
   lang: Language;
@@ -167,6 +173,8 @@ interface AdminPanelProps {
   onDeleteAccount?: (role: 'tutor' | 'guardian', phoneKey: string) => Promise<void>;
   onExportAllData?: () => Promise<Record<string, unknown>>;
   onClearData?: (targets: ClearFirebaseTargets) => Promise<{ deletedCount: number }>;
+  smsEnabled?: boolean;
+  onToggleSmsGateway?: (enabled: boolean) => Promise<void>;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -205,7 +213,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onDeleteAccount,
   onExportAllData,
   onClearData,
+  smsEnabled = true,
+  onToggleSmsGateway,
 }) => {
+  const [smsToggleBusy, setSmsToggleBusy] = useState(false);
   const t = useSiteCopy(lang);
   const bn = lang === 'bn';
   const activeCatalog: SiteCatalog = catalog ?? DEFAULT_SITE_CATALOG;
@@ -314,7 +325,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [addressHint, setAddressHint] = useState('');
   const [fullAddress, setFullAddress] = useState('');
   const [daysPerWeek, setDaysPerWeek] = useState(3);
-  const [duration, setDuration] = useState('1.5 hours');
+  const [duration, setDuration] = useState<string>('1.5 Hours');
   const [preferredTime, setPreferredTime] = useState('');
   const [startDate, setStartDate] = useState('');
   const [salary, setSalary] = useState(8000);
@@ -485,7 +496,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         area,
         addressHint,
         daysPerWeek: Number(daysPerWeek),
-        duration,
+        duration: normalizeDurationOption(duration),
         salary: Number(salary),
         genderPreference,
         notes,
@@ -495,7 +506,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         studentName,
         studentGender,
         studentSchool,
-        preferredTime,
+        preferredTime: formatTime12h(preferredTime),
         salaryNegotiable,
         startDate,
         numberOfStudents: Number(numberOfStudents),
@@ -986,23 +997,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
               {t.admin.tabPostTuition}
             </h2>
-            <button
-              type="button"
-              disabled={locating}
-              title={
-                capturedLoc
-                  ? `GPS: ${capturedLoc.nearestArea || ''} (${capturedLoc.lat.toFixed(3)}, ${capturedLoc.lng.toFixed(3)})`
-                  : 'Capture GPS'
-              }
-              aria-label="Capture GPS"
-              onClick={handleCaptureGps}
-              className={`w-9 h-9 inline-flex items-center justify-center rounded-xl cursor-pointer ${
-                capturedLoc ? 'btn-glass-primary' : 'btn-glass-3d'
-              }`}
-            >
-              <Crosshair className="w-4 h-4" aria-hidden="true" />
-            </button>
           </div>
+
+          <LocationPinPicker
+            area={area}
+            value={capturedLoc}
+            onChange={setCapturedLoc}
+            onCaptureGps={handleCaptureGps}
+            locating={locating}
+            label="Pin Tuition Location on Map"
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
@@ -1195,26 +1199,50 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <label htmlFor="adm-duration" className="text-sm font-medium text-[var(--text-primary)]">
                 {t.guardianDash.duration}
               </label>
-              <input
+              <select
                 id="adm-duration"
-                type="text"
-                value={duration}
+                value={normalizeDurationOption(duration)}
                 onChange={(e) => setDuration(e.target.value)}
                 className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
-              />
+              >
+                {DURATION_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="space-y-1.5">
               <label htmlFor="adm-time" className="text-sm font-medium text-[var(--text-primary)]">
-                {bn ? 'পছন্দের সময়' : 'Preferred Time'}
+                {bn ? 'শুরুর সময়' : 'Start Time'}
               </label>
               <input
                 id="adm-time"
-                type="text"
-                value={preferredTime}
+                type="time"
+                value={parseTimeTo24h(preferredTime)}
                 onChange={(e) => setPreferredTime(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
               />
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {QUICK_START_TIMES.map((t24) => {
+                  const active = parseTimeTo24h(preferredTime) === t24;
+                  return (
+                    <button
+                      key={t24}
+                      type="button"
+                      onClick={() => setPreferredTime(t24)}
+                      className={`rounded-lg px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                        active
+                          ? 'btn-glass-primary'
+                          : 'glass-subtle text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {formatTime12h(t24)}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="space-y-1.5">
@@ -1232,20 +1260,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             <div className="space-y-1.5">
               <label htmlFor="adm-hint" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.guardianDash.addressHint}
+                {bn ? 'লোকেশন / ঠিকানা' : 'Location / Full Address'}
               </label>
               <input
                 id="adm-hint"
                 type="text"
                 value={addressHint}
                 onChange={(e) => setAddressHint(e.target.value)}
+                placeholder="e.g. South Nala Para, Near Sorif Masjid"
                 className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               />
             </div>
 
             <div className="sm:col-span-2 space-y-1.5">
               <label htmlFor="adm-fulladdr" className="text-sm font-medium text-[var(--text-primary)]">
-                {bn ? 'পূর্ণ ঠিকানা (গোপন)' : 'Full Address (Private)'}
+                {bn ? 'পূর্ণ ঠিকানা (গোপন)' : 'Internal Full Address (Private)'}
               </label>
               <input
                 id="adm-fulladdr"
@@ -1275,18 +1304,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             })}
           </div>
 
-          <div className="space-y-1.5">
-            <label htmlFor="adm-notes" className="text-sm font-medium text-[var(--text-primary)]">
-              {t.guardianDash.notes}
-            </label>
-            <textarea
-              id="adm-notes"
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
-            />
-          </div>
+          <TuitionNotesPicker value={notes} onChange={setNotes} />
 
           {formErrors.submit && <p className="text-xs text-red-700">{formErrors.submit}</p>}
 
@@ -1415,7 +1433,60 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       )}
 
       {tab === 'settings' && (
-        <section className="glass-panel rounded-3xl p-4 sm:p-6 space-y-4">
+        <section className="glass-panel rounded-3xl p-4 sm:p-6 space-y-5">
+          {/* SMS Gateway ON/OFF Toggle */}
+          <div className="glass-subtle rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 border border-[var(--line-soft)]">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex items-center gap-2">
+                <Send className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                <h2 className="font-display text-sm sm:text-base font-semibold text-[var(--text-primary)]">
+                  SMS Gateway
+                </h2>
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                    smsEnabled
+                      ? 'bg-emerald-500/15 text-emerald-700'
+                      : 'bg-rose-500/15 text-rose-700'
+                  }`}
+                >
+                  {smsEnabled ? 'ON' : 'OFF'}
+                </span>
+              </div>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {smsEnabled
+                  ? 'Active — OTP verification, apply alerts & acceptance SMS are enabled.'
+                  : 'Paused — All outgoing SMS are stopped & registration OTP is skipped.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={smsEnabled}
+              aria-label="Toggle SMS Gateway"
+              disabled={smsToggleBusy || !onToggleSmsGateway}
+              onClick={async () => {
+                if (!onToggleSmsGateway) return;
+                setSmsToggleBusy(true);
+                try {
+                  await onToggleSmsGateway(!smsEnabled);
+                } finally {
+                  setSmsToggleBusy(false);
+                }
+              }}
+              className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-60 ${
+                smsEnabled
+                  ? 'border-[var(--accent)] bg-[var(--accent)]'
+                  : 'border-[var(--line-soft)] bg-slate-300/80'
+              }`}
+            >
+              <span
+                className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition-transform ${
+                  smsEnabled ? 'translate-x-7' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Settings className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />

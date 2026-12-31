@@ -51,6 +51,7 @@ import {
   fetchOwnTutorProfile,
   fetchSiteCatalogWithMeta,
   fetchSiteContentWithMeta,
+  fetchSmsGatewayConfig,
   fetchTuitionByCode,
   fetchTuitionById,
   fetchTutorApplications,
@@ -66,6 +67,7 @@ import {
   respondToApplication,
   saveSiteCatalog,
   saveSiteContent,
+  saveSmsGatewayConfig,
   saveTutorProfileAndDocs,
   shareTutorPhoneOnAcceptedApp,
   submitTuitionApplication,
@@ -192,6 +194,7 @@ function MainApp() {
   const [contentLoaded, setContentLoaded] = useState(false);
   const [hasRemoteContent, setHasRemoteContent] = useState(false);
   const [hasRemoteCatalog, setHasRemoteCatalog] = useState(false);
+  const [smsEnabled, setSmsEnabled] = useState(true);
 
   // Tutor state (scoped to logged-in tutor only)
   const [ownTutorProfile, setOwnTutorProfile] = useState<TutorProfile | null>(null);
@@ -288,12 +291,17 @@ function MainApp() {
 
   // Load live catalog options + site copy + open tuitions and resolve ?c=<code> or ?tuition=<id> deep links
   useEffect(() => {
-    void Promise.all([fetchSiteCatalogWithMeta(), fetchSiteContentWithMeta()])
-      .then(([catRes, contentRes]) => {
+    void Promise.all([
+      fetchSiteCatalogWithMeta(),
+      fetchSiteContentWithMeta(),
+      fetchSmsGatewayConfig(),
+    ])
+      .then(([catRes, contentRes, smsCfg]) => {
         setCatalog(catRes.catalog);
         setHasRemoteCatalog(catRes.exists);
         setSiteContent(contentRes.content);
         setHasRemoteContent(contentRes.exists);
+        setSmsEnabled(smsCfg.enabled);
       })
       .finally(() => {
         setContentLoaded(true);
@@ -1073,18 +1081,20 @@ function MainApp() {
       message,
     });
     // Fire-and-forget SMS notification to guardian with short one-click approval link
-    void fetchGuardianPhoneForSms(tuition.guardianPhoneKey, tuition.id).then((gPhone) => {
-      if (!gPhone) return;
-      void notifyGuardianNewApplication({
-        guardianPhone: gPhone,
-        applicationId: appId,
-        appCode,
-        guardianPhoneKey: tuition.guardianPhoneKey,
-        tuitionCode: getTuitionCode(tuition),
-        tutorName: activeTutor.name,
-        tutorYear: activeTutor.year,
-      }).catch(() => undefined);
-    });
+    if (smsEnabled) {
+      void fetchGuardianPhoneForSms(tuition.guardianPhoneKey, tuition.id).then((gPhone) => {
+        if (!gPhone) return;
+        void notifyGuardianNewApplication({
+          guardianPhone: gPhone,
+          applicationId: appId,
+          appCode,
+          guardianPhoneKey: tuition.guardianPhoneKey,
+          tuitionCode: getTuitionCode(tuition),
+          tutorName: activeTutor.name,
+          tutorYear: activeTutor.year,
+        }).catch(() => undefined);
+      });
+    }
     const updatedApps = await fetchTutorApplications(tutorSession.uid);
     setTutorApplications(updatedApps);
     setOwnTutorProfile({ ...activeTutor, cooldownUntilMs: 0, activeApplicationId: '' });
@@ -1143,7 +1153,7 @@ function MainApp() {
     }
     void loadPublicTuitions();
     setNowMs(Date.now());
-    if (decision === 'accepted' && result.tutorPhoneShared && result.guardianPhoneShared) {
+    if (smsEnabled && decision === 'accepted' && result.tutorPhoneShared && result.guardianPhoneShared) {
       void notifyTutorAccepted({
         tutorPhone: result.tutorPhoneShared,
         guardianPhone: result.guardianPhoneShared,
@@ -1167,7 +1177,7 @@ function MainApp() {
   ) => {
     const result = await respondToApplication(app, decision);
     setDeepLinkApp((prev) => (prev && prev.id === app.id ? { ...prev, ...result } : prev));
-    if (decision === 'accepted' && result.tutorPhoneShared && result.guardianPhoneShared) {
+    if (smsEnabled && decision === 'accepted' && result.tutorPhoneShared && result.guardianPhoneShared) {
       void notifyTutorAccepted({
         tutorPhone: result.tutorPhoneShared,
         guardianPhone: result.guardianPhoneShared,
@@ -1214,7 +1224,7 @@ function MainApp() {
             : t
         )
       );
-      if (result.tutorPhoneShared && result.guardianPhoneShared) {
+      if (smsEnabled && result.tutorPhoneShared && result.guardianPhoneShared) {
         void notifyTutorAccepted({
           tutorPhone: result.tutorPhoneShared,
           guardianPhone: result.guardianPhoneShared,
@@ -1480,6 +1490,12 @@ function MainApp() {
                   : `Cleared ${res.deletedCount} documents from Firebase.`
               );
               return res;
+            }}
+            smsEnabled={smsEnabled}
+            onToggleSmsGateway={async (nextEnabled) => {
+              const saved = await saveSmsGatewayConfig(nextEnabled);
+              setSmsEnabled(saved);
+              showToast(saved ? 'SMS Gateway turned ON.' : 'SMS Gateway turned OFF.');
             }}
           />
         )}

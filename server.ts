@@ -19,7 +19,7 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '16kb' }));
 
-app.get('/api/sms/status', (req: Request, res: Response) => handleSmsStatus(req, res));
+app.get('/api/sms/status', (req: Request, res: Response) => void handleSmsStatus(req, res));
 app.post('/api/sms/send-otp', (req: Request, res: Response) => void handleSendOtp(req, res));
 app.post('/api/sms/verify-otp', (req: Request, res: Response) => handleVerifyOtp(req, res));
 app.post('/api/sms/notify-application', (req: Request, res: Response) => void handleNotifyApplication(req, res));

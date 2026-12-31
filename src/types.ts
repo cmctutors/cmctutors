@@ -122,6 +122,8 @@ export interface TuitionPost {
   startDate?: string;
   numberOfStudents?: number;
   locationNearestArea?: string;
+  locationLat?: number;
+  locationLng?: number;
   contactWindowUntilMs?: number;
   contactConfirmed?: boolean;
   applicationCount?: number;

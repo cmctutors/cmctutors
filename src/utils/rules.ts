@@ -87,7 +87,73 @@ export function formatRemainingTime(remainingMs: number): string {
 
 export function formatCurrencyBDT(amount: number, lang: Language): string {
   const formatted = amount.toLocaleString('en-US');
-  return lang === 'bn' ? `৳${formatted}/মাস` : `BDT ${formatted}/mo`;
+  return lang === 'bn' ? `৳${formatted}/মাস` : `BDT ${formatted}/Month`;
+}
+
+export function normalizeDurationOption(raw: string | undefined | null): '1 Hour' | '1.2 Hours' | '1.5 Hours' | '2 Hours' {
+  const clean = (raw ?? '').trim().toLowerCase();
+  if (/^1(?:\.0)?\s*(?:h|hr|hrs|hour|hours)?$/.test(clean)) return '1 Hour';
+  if (/^1\.2\s*(?:h|hr|hrs|hour|hours)?$/.test(clean)) return '1.2 Hours';
+  if (/^2(?:\.0)?\s*(?:h|hr|hrs|hour|hours)?$/.test(clean)) return '2 Hours';
+  return '1.5 Hours';
+}
+
+export function formatTime12h(raw: string | undefined | null): string {
+  const clean = (raw ?? '').trim();
+  if (!clean) return '';
+  const m24 = clean.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (!m24) return clean;
+  const h = Number(m24[1]);
+  const min = m24[2];
+  const period = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${min} ${period}`;
+}
+
+export function parseTimeTo24h(raw: string | undefined | null): string {
+  const clean = (raw ?? '').trim();
+  if (!clean) return '';
+  const m24 = clean.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (m24) return `${m24[1].padStart(2, '0')}:${m24[2]}`;
+  const m12 = clean.match(/(\d{1,2}):([0-5]\d)\s*(AM|PM)/i);
+  if (!m12) return '';
+  let h = Number(m12[1]);
+  const min = m12[2];
+  const period = m12[3].toUpperCase();
+  if (h < 1 || h > 12) return '';
+  if (period === 'PM' && h < 12) h += 12;
+  if (period === 'AM' && h === 12) h = 0;
+  return `${String(h).padStart(2, '0')}:${min}`;
+}
+
+export function splitPresetAndCustomNotes(
+  rawNotes: string | undefined | null,
+  presets: readonly string[]
+): { selected: string[]; custom: string } {
+  const raw = (rawNotes ?? '').trim();
+  if (!raw) return { selected: [], custom: '' };
+  const parts = raw
+    .split(/\s*[·|\n]\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const presetMap = new Map(presets.map((p) => [p.toLowerCase(), p]));
+  const selected: string[] = [];
+  const customParts: string[] = [];
+  for (const part of parts) {
+    const matched = presetMap.get(part.toLowerCase());
+    if (matched) {
+      if (!selected.includes(matched)) selected.push(matched);
+    } else {
+      customParts.push(part);
+    }
+  }
+  return { selected, custom: customParts.join(' · ') };
+}
+
+export function composeTuitionNotes(selected: string[], custom: string): string {
+  const cleanCustom = custom.trim();
+  const items = [...selected.filter(Boolean), ...(cleanCustom ? [cleanCustom] : [])];
+  return items.join(' · ').slice(0, 600);
 }
 
 export function maskPhoneUntilAccepted(phone: string, accepted: boolean): string {
@@ -346,6 +412,85 @@ export function getVisibleTuitionsForTutor<T extends TuitionAvailabilityLike>(
   return tuitions.filter((job) => {
     if (isTuitionClosedOnTimeline(job)) return true;
     return !declinedIds.has(job.id) && isTuitionVisibleOnTimeline(job);
+  });
+}
+
+export type TuitionSortOption = 'newest' | 'salary_desc' | 'salary_asc' | 'days_asc';
+
+export function sortTuitionsForTimeline<
+  T extends TuitionAvailabilityLike & {
+    tuitionCode?: string;
+    salary?: number;
+    daysPerWeek?: number;
+    createdAtMs?: number;
+  }
+>(tuitions: T[], sortBy: TuitionSortOption = 'newest'): T[] {
+  return [...tuitions].sort((a, b) => {
+    const aClosed = isTuitionClosedOnTimeline(a) ? 1 : 0;
+    const bClosed = isTuitionClosedOnTimeline(b) ? 1 : 0;
+    if (aClosed !== bClosed) return aClosed - bClosed;
+
+    if (sortBy === 'salary_desc') {
+      const diff = (b.salary ?? 0) - (a.salary ?? 0);
+      if (diff !== 0) return diff;
+    } else if (sortBy === 'salary_asc') {
+      const diff = (a.salary ?? 0) - (b.salary ?? 0);
+      if (diff !== 0) return diff;
+    } else if (sortBy === 'days_asc') {
+      const diff = (a.daysPerWeek ?? 0) - (b.daysPerWeek ?? 0);
+      if (diff !== 0) return diff;
+      const salDiff = (b.salary ?? 0) - (a.salary ?? 0);
+      if (salDiff !== 0) return salDiff;
+    }
+
+    const timeDiff = (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0);
+    if (timeDiff !== 0) return timeDiff;
+    return getTuitionCode(a).localeCompare(getTuitionCode(b));
+  });
+}
+
+const GUARDIAN_TUITION_STATUS_RANK: Record<'open' | 'matched' | 'closed', number> = {
+  open: 0,
+  matched: 1,
+  closed: 2,
+};
+
+export function sortTuitionsForGuardian<
+  T extends {
+    id: string;
+    tuitionCode?: string;
+    status: 'open' | 'matched' | 'closed';
+    createdAtMs?: number;
+  }
+>(tuitions: T[]): T[] {
+  return [...tuitions].sort((a, b) => {
+    const rankDiff =
+      (GUARDIAN_TUITION_STATUS_RANK[a.status] ?? 9) -
+      (GUARDIAN_TUITION_STATUS_RANK[b.status] ?? 9);
+    if (rankDiff !== 0) return rankDiff;
+    const timeDiff = (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0);
+    if (timeDiff !== 0) return timeDiff;
+    return getTuitionCode(a).localeCompare(getTuitionCode(b));
+  });
+}
+
+const GUARDIAN_APP_STATUS_RANK: Record<ApplicationStatus, number> = {
+  pending: 0,
+  accepted: 1,
+  declined: 2,
+};
+
+export function sortApplicationsForGuardian<
+  T extends { id: string; status: ApplicationStatus; createdAtMs?: number }
+>(applications: T[]): T[] {
+  return [...applications].sort((a, b) => {
+    const rankDiff =
+      (GUARDIAN_APP_STATUS_RANK[a.status] ?? 9) -
+      (GUARDIAN_APP_STATUS_RANK[b.status] ?? 9);
+    if (rankDiff !== 0) return rankDiff;
+    const timeDiff = (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0);
+    if (timeDiff !== 0) return timeDiff;
+    return a.id.localeCompare(b.id);
   });
 }
 

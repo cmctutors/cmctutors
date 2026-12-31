@@ -772,9 +772,6 @@ function buildOptionalTuitionFields(params: Partial<TuitionPostInput>) {
   if (params.studentGender) {
     publicExtras.studentGender = params.studentGender as StudentGender;
   }
-  if (typeof params.studentSchool === 'string') {
-    publicExtras.studentSchool = params.studentSchool.trim().slice(0, 100);
-  }
   if (typeof params.preferredTime === 'string') {
     publicExtras.preferredTime = params.preferredTime.trim().slice(0, 80);
   }
@@ -790,14 +787,6 @@ function buildOptionalTuitionFields(params: Partial<TuitionPostInput>) {
   if (typeof params.locationNearestArea === 'string' && params.locationNearestArea.trim()) {
     publicExtras.locationNearestArea = params.locationNearestArea.trim().slice(0, 80);
   }
-
-  const privateExtras: Record<string, unknown> = { ...publicExtras };
-  if (typeof params.guardianName === 'string') {
-    privateExtras.guardianName = params.guardianName.trim().slice(0, 100);
-  }
-  if (typeof params.studentName === 'string') {
-    privateExtras.studentName = params.studentName.trim().slice(0, 100);
-  }
   if (
     typeof params.locationLat === 'number' &&
     Number.isFinite(params.locationLat) &&
@@ -806,10 +795,22 @@ function buildOptionalTuitionFields(params: Partial<TuitionPostInput>) {
     typeof params.locationLng === 'number' &&
     Number.isFinite(params.locationLng) &&
     params.locationLng >= -180 &&
-    params.locationLng <= 180
+    params.locationLng <= 180 &&
+    !(params.locationLat === 0 && params.locationLng === 0)
   ) {
-    privateExtras.locationLat = Math.round(params.locationLat * 1_000_000) / 1_000_000;
-    privateExtras.locationLng = Math.round(params.locationLng * 1_000_000) / 1_000_000;
+    publicExtras.locationLat = Math.round(params.locationLat * 1_000_000) / 1_000_000;
+    publicExtras.locationLng = Math.round(params.locationLng * 1_000_000) / 1_000_000;
+  }
+
+  const privateExtras: Record<string, unknown> = { ...publicExtras };
+  if (typeof params.studentSchool === 'string') {
+    privateExtras.studentSchool = params.studentSchool.trim().slice(0, 100);
+  }
+  if (typeof params.guardianName === 'string') {
+    privateExtras.guardianName = params.guardianName.trim().slice(0, 100);
+  }
+  if (typeof params.studentName === 'string') {
+    privateExtras.studentName = params.studentName.trim().slice(0, 100);
   }
   if (typeof params.locationAccuracy === 'number' && Number.isFinite(params.locationAccuracy)) {
     privateExtras.locationAccuracy = Math.max(0, Math.min(50000, Math.round(params.locationAccuracy)));
@@ -1133,9 +1134,6 @@ export async function submitTuitionApplication(params: {
     tuitionGenderPref: safeGenderPref,
     tuitionNotes: (params.tuition.notes ?? '').slice(0, 600),
     ...(params.tuition.studentGender ? { tuitionStudentGender: params.tuition.studentGender } : {}),
-    ...(params.tuition.studentSchool
-      ? { tuitionStudentSchool: params.tuition.studentSchool.slice(0, 100) }
-      : {}),
     ...(params.tuition.preferredTime
       ? { tuitionPreferredTime: params.tuition.preferredTime.slice(0, 80) }
       : {}),
@@ -2043,4 +2041,26 @@ export async function exportAllFirebaseDataAdmin(): Promise<Record<string, unkno
   }
 }
 
+export async function fetchSmsGatewayConfig(): Promise<{ enabled: boolean }> {
+  try {
+    const snap = await getDoc(doc(db, 'site_config', 'sms'));
+    if (!snap.exists()) return { enabled: true };
+    const data = snap.data() as { enabled?: boolean };
+    return { enabled: typeof data.enabled === 'boolean' ? data.enabled : true };
+  } catch (error) {
+    console.warn('SMS gateway config fetch fallback:', error);
+    return { enabled: true };
+  }
+}
 
+export async function saveSmsGatewayConfig(enabled: boolean): Promise<boolean> {
+  try {
+    await setDoc(doc(db, 'site_config', 'sms'), {
+      enabled: Boolean(enabled),
+      updatedAt: serverTimestamp(),
+    });
+    return Boolean(enabled);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'site_config/sms');
+  }
+}

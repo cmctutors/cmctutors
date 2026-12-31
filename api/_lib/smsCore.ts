@@ -54,21 +54,72 @@ export function isSmsConfigured(): boolean {
   return Boolean(apiKey && senderId);
 }
 
+interface FirebaseAppletConfig {
+  apiKey?: string;
+  projectId?: string;
+  firestoreDatabaseId?: string;
+}
+
+function loadFirebaseAppletConfig(): FirebaseAppletConfig {
+  try {
+    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(configPath)) {
+      return JSON.parse(fs.readFileSync(configPath, 'utf8')) as FirebaseAppletConfig;
+    }
+  } catch {
+    // Ignore config read errors
+  }
+  return {};
+}
+
 function loadFirebaseWebApiKey(): string {
   const fromEnv =
     (process.env.FIREBASE_WEB_API_KEY || '').trim() ||
     (process.env.VITE_FIREBASE_API_KEY || '').trim();
   if (fromEnv) return fromEnv;
-  try {
-    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (fs.existsSync(configPath)) {
-      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { apiKey?: string };
-      return typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
-    }
-  } catch {
-    // Ignore config read errors
+  const parsed = loadFirebaseAppletConfig();
+  return typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
+}
+
+const SMS_FLAG_CACHE_TTL_MS = 5_000;
+let smsFlagCache: { enabled: boolean; fetchedAtMs: number } | null = null;
+
+export async function isSmsEnabledInFirestore(bypassCache = false): Promise<boolean> {
+  const now = Date.now();
+  if (!bypassCache && smsFlagCache && now - smsFlagCache.fetchedAtMs < SMS_FLAG_CACHE_TTL_MS) {
+    return smsFlagCache.enabled;
   }
-  return '';
+  const cfg = loadFirebaseAppletConfig();
+  const projectId = (process.env.FIREBASE_PROJECT_ID || cfg.projectId || '').trim();
+  const databaseId = (process.env.FIRESTORE_DATABASE_ID || cfg.firestoreDatabaseId || '(default)').trim();
+  if (!projectId) return true;
+
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/site_config/sms`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4_000);
+  try {
+    const res = await fetch(url, { method: 'GET', signal: controller.signal });
+    if (res.status === 404) {
+      smsFlagCache = { enabled: true, fetchedAtMs: now };
+      return true;
+    }
+    if (!res.ok) {
+      return smsFlagCache ? smsFlagCache.enabled : true;
+    }
+    const json = (await res.json()) as {
+      fields?: { enabled?: { booleanValue?: boolean } };
+    };
+    const enabled =
+      typeof json.fields?.enabled?.booleanValue === 'boolean'
+        ? json.fields.enabled.booleanValue
+        : true;
+    smsFlagCache = { enabled, fetchedAtMs: now };
+    return enabled;
+  } catch {
+    return smsFlagCache ? smsFlagCache.enabled : true;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function parseBody(raw: unknown): Record<string, unknown> {
@@ -289,12 +340,18 @@ async function verifyAdminBearerToken(req: ApiRequest): Promise<{ ok: boolean; s
   }
 }
 
-export function handleSmsStatus(req: ApiRequest, res: ApiResponse): void {
+export async function handleSmsStatus(req: ApiRequest, res: ApiResponse): Promise<void> {
   if (req.method && req.method !== 'GET') {
     res.status(405).json({ ok: false, error: 'Method not allowed.' });
     return;
   }
-  res.status(200).json({ configured: isSmsConfigured() });
+  const envConfigured = isSmsConfigured();
+  const enabled = await isSmsEnabledInFirestore(true);
+  res.status(200).json({
+    configured: envConfigured && enabled,
+    envConfigured,
+    enabled,
+  });
 }
 
 export async function handleSendOtp(req: ApiRequest, res: ApiResponse): Promise<void> {
@@ -313,6 +370,15 @@ export async function handleSendOtp(req: ApiRequest, res: ApiResponse): Promise<
       ok: false,
       configured: false,
       error: 'SMS gateway is not configured yet. Add BULKSMSBD_API_KEY and BULKSMSBD_SENDER_ID in server secrets.',
+    });
+    return;
+  }
+  if (!(await isSmsEnabledInFirestore())) {
+    res.status(503).json({
+      ok: false,
+      configured: false,
+      enabled: false,
+      error: 'SMS gateway is currently turned off by admin.',
     });
     return;
   }
@@ -430,6 +496,10 @@ export async function handleNotifyApplication(req: ApiRequest, res: ApiResponse)
     res.status(503).json({ ok: false, configured: false, error: 'SMS gateway is not configured.' });
     return;
   }
+  if (!(await isSmsEnabledInFirestore())) {
+    res.status(503).json({ ok: false, configured: false, enabled: false, error: 'SMS gateway is currently turned off by admin.' });
+    return;
+  }
   const body = parseBody(req.body);
   const guardianPhone = normalizeBdPhone(body.guardianPhone);
   const applicationId = typeof body.applicationId === 'string' ? body.applicationId.trim() : '';
@@ -484,6 +554,10 @@ export async function handleNotifyAccepted(req: ApiRequest, res: ApiResponse): P
     res.status(503).json({ ok: false, configured: false, error: 'SMS gateway is not configured.' });
     return;
   }
+  if (!(await isSmsEnabledInFirestore())) {
+    res.status(503).json({ ok: false, configured: false, enabled: false, error: 'SMS gateway is currently turned off by admin.' });
+    return;
+  }
   const body = parseBody(req.body);
   const tutorPhone = normalizeBdPhone(body.tutorPhone);
   const guardianPhone = normalizeBdPhone(body.guardianPhone);
@@ -536,6 +610,15 @@ export async function handleAdminSend(req: ApiRequest, res: ApiResponse): Promis
       ok: false,
       configured: false,
       error: 'SMS gateway is not configured on the server yet.',
+    });
+    return;
+  }
+  if (!(await isSmsEnabledInFirestore(true))) {
+    res.status(503).json({
+      ok: false,
+      configured: false,
+      enabled: false,
+      error: 'SMS gateway is currently turned off in Settings.',
     });
     return;
   }

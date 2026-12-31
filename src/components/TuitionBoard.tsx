@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Calendar,
-  Clock,
+  ArrowUpDown,
+  ExternalLink,
   MapPin,
   RotateCcw,
-  School,
   ShieldCheck,
-  Users,
   X,
 } from 'lucide-react';
 import { GenderPreference, Language, SiteCatalog, TuitionApplication, TuitionPost } from '../types';
@@ -16,12 +14,16 @@ import {
   buildTuitionShareUrl,
   CooldownState,
   formatCurrencyBDT,
+  formatTime12h,
   getTuitionCode,
   getVisibleTuitionsForTutor,
   isTuitionClosedOnTimeline,
   MAX_APPLICATIONS_PER_TUITION,
+  normalizeDurationOption,
+  sortTuitionsForTimeline,
+  TuitionSortOption,
 } from '../utils/rules';
-import { DetectedLocation } from '../utils/location';
+import { buildTuitionMapsUrl, DetectedLocation } from '../utils/location';
 import { ShareLinkBar } from './ShareLinkBar';
 
 interface TuitionBoardProps {
@@ -73,6 +75,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
   const [area, setArea] = useState('');
   const [subject, setSubject] = useState('');
   const [genderPref, setGenderPref] = useState<'all' | GenderPreference>('all');
+  const [sortBy, setSortBy] = useState<TuitionSortOption>('newest');
 
   const [selectedTuition, setSelectedTuition] = useState<TuitionPost | null>(null);
   const [detailOnly, setDetailOnly] = useState(false);
@@ -107,18 +110,29 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return visibleForTutor.filter((job) => {
+    const matched = visibleForTutor.filter((job) => {
       if (area && job.area !== area) return false;
       if (subject && !job.subjects.includes(subject)) return false;
       if (genderPref !== 'all' && job.genderPreference !== genderPref) return false;
       if (q) {
         const code = getTuitionCode(job);
-        const hay = `${code} ${job.area} ${job.studentClass} ${job.subjects.join(' ')} ${job.curriculum} ${job.addressHint} ${job.studentSchool ?? ''} ${job.preferredTime ?? ''} ${job.notes}`.toLowerCase();
+        const hay = `${code} ${job.area} ${job.studentClass} ${job.subjects.join(' ')} ${job.curriculum} ${job.addressHint} ${job.preferredTime ?? ''} ${job.startDate ?? ''} ${job.notes}`.toLowerCase();
         if (!hay.includes(q.replace(/^#/, ''))) return false;
       }
       return true;
     });
-  }, [visibleForTutor, searchQuery, area, subject, genderPref]);
+    return sortTuitionsForTimeline(matched, sortBy);
+  }, [visibleForTutor, searchQuery, area, subject, genderPref, sortBy]);
+
+  const openPosts = useMemo(
+    () => filtered.filter((job) => !isTuitionClosedOnTimeline(job)),
+    [filtered]
+  );
+
+  const closedPosts = useMemo(
+    () => filtered.filter((job) => isTuitionClosedOnTimeline(job)),
+    [filtered]
+  );
 
   const handleOpenDetail = (job: TuitionPost) => {
     setApplyError(null);
@@ -173,13 +187,16 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
     }
   };
 
-  const hasActiveFilters = Boolean(searchQuery.trim() || area || subject || genderPref !== 'all');
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() || area || subject || genderPref !== 'all' || sortBy !== 'newest'
+  );
 
   const handleResetFilters = () => {
     onClearSearch();
     setArea('');
     setSubject('');
     setGenderPref('all');
+    setSortBy('newest');
   };
 
   const formatStudentGender = (g?: string) => {
@@ -204,6 +221,180 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
 
   const selectedAlreadyApplied = selectedTuition ? appliedTuitionIds.has(selectedTuition.id) : false;
   const selectedClosed = selectedTuition ? isTuitionClosedOnTimeline(selectedTuition) : false;
+
+  const renderTuitionCard = (job: TuitionPost) => {
+    const alreadyApplied = appliedTuitionIds.has(job.id);
+    const isClosed = isTuitionClosedOnTimeline(job);
+    const appCount = Math.min(job.applicationCount ?? 0, MAX_APPLICATIONS_PER_TUITION);
+    const studentG = formatStudentGender(job.studentGender);
+    const recommended = isRecommended(job);
+    const studentSummary = [
+      studentG,
+      (job.numberOfStudents ?? 1) > 1 ? `${job.numberOfStudents} students` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    return (
+      <article
+        key={job.id}
+        className={`glass-panel list-card-perf rounded-2xl p-4 sm:p-5 flex flex-col h-full min-w-0 transition-opacity duration-200 ${
+          isClosed ? 'opacity-80' : ''
+        }`}
+      >
+        {/* Top Meta Line: Area · #Code · Status */}
+        <div className="flex items-center justify-between gap-2 pb-2.5">
+          <p className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] truncate min-w-0">
+            <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{job.area}</span>
+          </p>
+          <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-medium text-[var(--text-muted)] whitespace-nowrap">
+            {recommended && !isClosed && (
+              <>
+                <span className="text-[var(--accent)] font-semibold">Match</span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            <span className="font-mono-nums">#{getTuitionCode(job)}</span>
+            {isClosed && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-rose-700">Closed</span>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Heading & Subjects */}
+        <div className="space-y-1 pb-3">
+          <h3 className="font-display text-[17px] sm:text-lg font-semibold text-[var(--text-primary)] leading-snug break-words">
+            {job.studentClass} · {job.curriculum}
+          </h3>
+          <p className="text-sm text-[var(--text-secondary)] leading-snug break-words">
+            {job.subjects.join(' · ')}
+          </p>
+        </div>
+
+        {/* Structured Compact Detail Rows (No student Institution publicly) */}
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-2 py-3 border-t border-[var(--border-glass)]/70 text-xs">
+          <div className="min-w-0">
+            <dt className="text-[var(--text-muted)]">Schedule</dt>
+            <dd className="font-medium text-[var(--text-primary)] truncate tabular-nums">
+              {job.daysPerWeek} {job.daysPerWeek === 1 ? 'day/week' : 'days/week'}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-[var(--text-muted)]">Duration</dt>
+            <dd className="font-medium text-[var(--text-primary)] truncate tabular-nums">
+              {normalizeDurationOption(job.duration)}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-[var(--text-muted)]">Preferred Tutor</dt>
+            <dd className="font-medium text-[var(--text-primary)] truncate">
+              {formatTutorPref(job.genderPreference)}
+            </dd>
+          </div>
+          {(job.preferredTime || job.startDate) && (
+            <div className="min-w-0">
+              <dt className="text-[var(--text-muted)]">Start Time</dt>
+              <dd className="font-medium text-[var(--text-primary)] truncate">
+                {[formatTime12h(job.preferredTime), job.startDate].filter(Boolean).join(' · ')}
+              </dd>
+            </div>
+          )}
+          {studentSummary && (
+            <div className="min-w-0">
+              <dt className="text-[var(--text-muted)]">Student</dt>
+              <dd className="font-medium text-[var(--text-primary)] truncate">{studentSummary}</dd>
+            </div>
+          )}
+          {(() => {
+            const mapsUrl = buildTuitionMapsUrl({
+              lat: job.locationLat,
+              lng: job.locationLng,
+              address: job.addressHint,
+              area: job.area,
+            });
+            const displayAddress = (job.addressHint || job.area).trim();
+            return (
+              <div className="col-span-2 min-w-0">
+                <dt className="text-[var(--text-muted)]">Location</dt>
+                <dd className="min-w-0">
+                  {mapsUrl ? (
+                    <a
+                      href={mapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-start gap-1 text-[var(--accent)] hover:underline font-medium leading-snug max-w-full"
+                    >
+                      <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span className="break-words">{displayAddress}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0 mt-0.5 opacity-80" aria-hidden="true" />
+                    </a>
+                  ) : (
+                    <span className="text-[var(--text-secondary)] break-words">{displayAddress}</span>
+                  )}
+                </dd>
+              </div>
+            );
+          })()}
+          {job.notes && (
+            <div className="col-span-2 min-w-0 pt-0.5">
+              <dd className="text-[var(--text-muted)] leading-relaxed line-clamp-2 break-words">
+                {job.notes}
+              </dd>
+            </div>
+          )}
+        </dl>
+
+        {/* Pinned Bottom Salary + Action Row */}
+        <div className="mt-auto pt-3.5 border-t border-[var(--border-glass)] space-y-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="font-mono-nums text-base sm:text-lg font-semibold text-[var(--text-primary)]">
+              {formatCurrencyBDT(job.salary, lang)}
+              {job.salaryNegotiable && (
+                <span className="text-xs font-normal text-[var(--text-muted)] ml-1.5">Neg.</span>
+              )}
+            </p>
+            <span className="font-mono-nums text-[11px] font-medium text-[var(--text-muted)] whitespace-nowrap">
+              {isClosed
+                ? 'Filled'
+                : appCount > 0
+                ? `${appCount}/${MAX_APPLICATIONS_PER_TUITION} applied`
+                : 'Open'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => handleOpenDetail(job)}
+              className="btn-glass-3d min-h-[42px] px-3 py-2 rounded-xl text-xs font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
+            >
+              Details
+            </button>
+            <button
+              type="button"
+              disabled={isClosed || (alreadyApplied && isSignedIn && hasCompleteTutorProfile)}
+              onClick={() => handleOpenApply(job)}
+              className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap ${
+                isClosed || (alreadyApplied && isSignedIn && hasCompleteTutorProfile)
+                  ? 'btn-glass-3d opacity-60 text-[var(--text-muted)] cursor-not-allowed'
+                  : 'btn-glass-primary cursor-pointer'
+              }`}
+            >
+              {isClosed
+                ? 'Closed'
+                : alreadyApplied
+                ? t.tuitionBoard.appliedBtn
+                : t.tuitionBoard.applyBtn}
+            </button>
+          </div>
+        </div>
+      </article>
+    );
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-8 space-y-4 sm:space-y-5">
@@ -265,48 +456,67 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
           </div>
         </div>
 
-        {/* Detected area chip, Reset & Count row (auto-detected location kept without Use My Location button) */}
-        {(nearestArea || hasActiveFilters || filtered.length > 0) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {nearestArea && (
-                <button
-                  type="button"
-                  onClick={() => setArea(area === nearestArea ? '' : nearestArea)}
-                  className={`min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
-                    area === nearestArea
-                      ? 'btn-glass-primary'
-                      : 'btn-glass-3d text-[var(--text-secondary)]'
-                  }`}
-                >
-                  <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span>
-                    {nearestArea}
-                    {typeof userLocation?.distanceKm === 'number'
-                      ? ` (${userLocation.distanceKm} km)`
-                      : ''}
-                  </span>
-                </button>
-              )}
-            </div>
+        {/* Detected area filter, summary count, sort control & reset row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {nearestArea && (
+              <button
+                type="button"
+                onClick={() => setArea(area === nearestArea ? '' : nearestArea)}
+                className={`min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  area === nearestArea
+                    ? 'btn-glass-primary'
+                    : 'btn-glass-3d text-[var(--text-secondary)]'
+                }`}
+              >
+                <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>
+                  {nearestArea}
+                  {typeof userLocation?.distanceKm === 'number'
+                    ? ` (${userLocation.distanceKm} km)`
+                    : ''}
+                </span>
+              </button>
+            )}
+            <p className="text-xs font-mono-nums text-[var(--text-muted)] whitespace-nowrap">
+              {openPosts.length} open
+              {closedPosts.length > 0 ? ` · ${closedPosts.length} closed` : ''}
+            </p>
+          </div>
 
-            <div className="flex items-center gap-2 ml-auto">
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="btn-glass-3d min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-[var(--accent)] cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span>{t.tuitionBoard.resetFilters}</span>
-                </button>
-              )}
-              <span className="text-xs font-mono-nums text-[var(--text-muted)]">
-                {filtered.length}
-              </span>
+          <div className="flex items-center gap-2 ml-auto shrink-0">
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="btn-glass-3d min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-[var(--accent)] whitespace-nowrap cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>{t.tuitionBoard.resetFilters}</span>
+              </button>
+            )}
+            <div className="relative inline-flex items-center">
+              <ArrowUpDown
+                className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 pointer-events-none"
+                aria-hidden="true"
+              />
+              <label htmlFor="tuition-sort" className="sr-only">
+                Sort tuitions
+              </label>
+              <select
+                id="tuition-sort"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as TuitionSortOption)}
+                className="filter-select h-[34px] pl-7 rounded-lg text-xs font-medium glass-subtle text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] cursor-pointer"
+              >
+                <option value="newest">Newest</option>
+                <option value="salary_desc">Salary: High–Low</option>
+                <option value="salary_asc">Salary: Low–High</option>
+                <option value="days_asc">Fewest Days</option>
+              </select>
             </div>
           </div>
-        )}
+        </div>
       </div>
 
       {/* Results Grid */}
@@ -326,142 +536,44 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-          {filtered.map((job) => {
-            const alreadyApplied = appliedTuitionIds.has(job.id);
-            const isClosed = isTuitionClosedOnTimeline(job);
-            const appCount = Math.min(job.applicationCount ?? 0, MAX_APPLICATIONS_PER_TUITION);
-            const studentG = formatStudentGender(job.studentGender);
-            const recommended = isRecommended(job);
-
-            return (
-              <article
-                key={job.id}
-                className="glass-panel list-card-perf rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] truncate">
-                      <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
-                      <span>{job.area}</span>
-                    </p>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="font-mono-nums text-[11px] font-medium text-[var(--text-muted)]">
-                        #{getTuitionCode(job)}
-                      </span>
-                      {recommended && !isClosed && (
-                        <span className="text-[11px] font-medium text-[var(--accent)]">
-                          {bn ? 'সেরা ম্যাচ' : 'Match'}
-                        </span>
-                      )}
-                      {isClosed ? (
-                        <span className="text-[11px] font-semibold text-rose-700">
-                          Closed
-                        </span>
-                      ) : appCount > 0 ? (
-                        <span className="font-mono-nums text-[11px] font-medium text-[var(--text-muted)]">
-                          {appCount}/{MAX_APPLICATIONS_PER_TUITION}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  <p className="font-display text-base sm:text-lg font-semibold text-[var(--text-primary)] leading-snug break-words">
-                    {job.studentClass} · {job.curriculum}
-                    {studentG ? ` (${studentG})` : ''}
-                  </p>
-
-                  <p className="text-sm text-[var(--text-secondary)] break-words">
-                    {job.subjects.join(' · ')}
-                  </p>
-
-                  {(job.studentSchool || job.preferredTime || job.startDate || (job.numberOfStudents ?? 1) > 1) && (
-                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--text-muted)] pt-0.5">
-                      {job.studentSchool && (
-                        <span className="inline-flex items-center gap-1">
-                          <School className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          <span className="truncate max-w-[180px]">{job.studentSchool}</span>
-                        </span>
-                      )}
-                      {job.preferredTime && (
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          <span>{job.preferredTime}</span>
-                        </span>
-                      )}
-                      {job.startDate && (
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          <span>{job.startDate}</span>
-                        </span>
-                      )}
-                      {(job.numberOfStudents ?? 1) > 1 && (
-                        <span className="inline-flex items-center gap-1">
-                          <Users className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          <span>
-                            {job.numberOfStudents} {bn ? 'জন' : 'students'}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  {job.addressHint && (
-                    <p className="text-xs text-[var(--text-muted)] break-words">{job.addressHint}</p>
-                  )}
-                  {job.notes && (
-                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed pt-0.5 line-clamp-2 break-words">
-                      {job.notes}
-                    </p>
-                  )}
+        <div className="space-y-8">
+          {openPosts.length > 0 && (
+            <section className="space-y-3">
+              {closedPosts.length > 0 && (
+                <div className="flex items-baseline justify-between px-0.5">
+                  <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                    Open Tuitions
+                  </h2>
+                  <span className="font-mono-nums text-xs text-[var(--text-muted)]">
+                    {openPosts.length}
+                  </span>
                 </div>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 items-stretch">
+                {openPosts.map(renderTuitionCard)}
+              </div>
+            </section>
+          )}
 
-                <div className="pt-3.5 border-t border-[var(--border-glass)] space-y-3">
-                  <div className="flex items-end justify-between gap-2">
-                    <div>
-                      <p className="font-mono-nums text-base sm:text-lg font-semibold text-[var(--text-primary)]">
-                        {formatCurrencyBDT(job.salary, lang)}
-                        {job.salaryNegotiable && (
-                          <span className="text-xs font-normal text-[var(--text-muted)] ml-1.5">
-                            ({bn ? 'আলোচনাসাপেক্ষ' : 'Neg.'})
-                          </span>
-                        )}
-                      </p>
-                      <p className="text-xs text-[var(--text-muted)]">
-                        {job.daysPerWeek} {t.tuitionBoard.daysWeek} · {job.duration} · {formatTutorPref(job.genderPreference)}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenDetail(job)}
-                      className="btn-glass-3d flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
-                    >
-                      {bn ? 'বিস্তারিত' : 'Details'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isClosed || (alreadyApplied && isSignedIn && hasCompleteTutorProfile)}
-                      onClick={() => handleOpenApply(job)}
-                      className={`flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap ${
-                        isClosed || (alreadyApplied && isSignedIn && hasCompleteTutorProfile)
-                          ? 'btn-glass-3d opacity-60 text-[var(--text-muted)] cursor-not-allowed'
-                          : 'btn-glass-primary cursor-pointer'
-                      }`}
-                    >
-                      {isClosed
-                        ? 'Closed'
-                        : alreadyApplied
-                        ? t.tuitionBoard.appliedBtn
-                        : t.tuitionBoard.applyBtn}
-                    </button>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
+          {closedPosts.length > 0 && (
+            <section
+              className={`space-y-3 ${
+                openPosts.length > 0 ? 'pt-6 border-t border-[var(--border-glass)]' : ''
+              }`}
+            >
+              <div className="flex items-baseline justify-between px-0.5">
+                <h2 className="font-display text-base font-semibold text-[var(--text-secondary)]">
+                  Closed Tuitions
+                </h2>
+                <span className="font-mono-nums text-xs text-[var(--text-muted)]">
+                  {closedPosts.length}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 items-stretch">
+                {closedPosts.map(renderTuitionCard)}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
@@ -528,12 +640,21 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                       {bn ? 'সময়সূচি: ' : 'Schedule: '}
                     </span>
                     <span className="text-[var(--text-secondary)]">
-                      {selectedTuition.daysPerWeek} {t.tuitionBoard.daysWeek} · {selectedTuition.duration}
+                      {selectedTuition.daysPerWeek}{' '}
+                      {selectedTuition.daysPerWeek === 1 ? 'day/week' : 'days/week'}
                     </span>
                   </p>
                   <p>
                     <span className="font-semibold text-[var(--text-primary)]">
-                      {bn ? 'টিউটর পছন্দ: ' : 'Tutor Pref: '}
+                      {bn ? 'সময়কাল: ' : 'Duration: '}
+                    </span>
+                    <span className="text-[var(--text-secondary)]">
+                      {normalizeDurationOption(selectedTuition.duration)}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {bn ? 'টিউটর পছন্দ: ' : 'Preferred Tutor: '}
                     </span>
                     <span className="text-[var(--text-secondary)]">
                       {formatTutorPref(selectedTuition.genderPreference)}
@@ -552,36 +673,40 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                       </span>
                     </p>
                   )}
-                  {selectedTuition.studentSchool && (
-                    <p className="sm:col-span-2">
-                      <span className="font-semibold text-[var(--text-primary)]">
-                        {bn ? 'স্কুল/কলেজ: ' : 'Institution: '}
-                      </span>
-                      <span className="text-[var(--text-secondary)]">
-                        {selectedTuition.studentSchool}
-                      </span>
-                    </p>
-                  )}
-                  {selectedTuition.preferredTime && (
+                  {(selectedTuition.preferredTime || selectedTuition.startDate) && (
                     <p>
                       <span className="font-semibold text-[var(--text-primary)]">
-                        {bn ? 'পছন্দের সময়: ' : 'Preferred Time: '}
+                        {bn ? 'শুরুর সময়: ' : 'Start Time: '}
                       </span>
                       <span className="text-[var(--text-secondary)]">
-                        {selectedTuition.preferredTime}
+                        {[
+                          formatTime12h(selectedTuition.preferredTime),
+                          selectedTuition.startDate,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </span>
                     </p>
                   )}
-                  {selectedTuition.startDate && (
-                    <p>
-                      <span className="font-semibold text-[var(--text-primary)]">
-                        {bn ? 'শুরুর তারিখ: ' : 'Start Date: '}
-                      </span>
-                      <span className="text-[var(--text-secondary)]">
-                        {selectedTuition.startDate}
-                      </span>
-                    </p>
-                  )}
+                  <p className="sm:col-span-2">
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {bn ? 'ঠিকানা: ' : 'Location: '}
+                    </span>
+                    <a
+                      href={buildTuitionMapsUrl({
+                        lat: selectedTuition.locationLat,
+                        lng: selectedTuition.locationLng,
+                        address: selectedTuition.addressHint,
+                        area: selectedTuition.area,
+                      })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline break-words"
+                    >
+                      <span>{selectedTuition.addressHint || selectedTuition.area}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    </a>
+                  </p>
                   {selectedTuition.notes && (
                     <p className="sm:col-span-2 pt-2 border-t border-[var(--border-glass)] text-[var(--text-secondary)] leading-relaxed">
                       {selectedTuition.notes}

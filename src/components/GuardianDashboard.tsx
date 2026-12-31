@@ -4,7 +4,6 @@ import {
   Bell,
   Check,
   Clock,
-  Crosshair,
   ExternalLink,
   Eye,
   Lock,
@@ -32,6 +31,8 @@ import { useSiteCopy } from '../i18n/SiteContentContext';
 import {
   CHATTOGRAM_AREAS,
   CURRICULUMS,
+  DURATION_OPTIONS,
+  QUICK_START_TIMES,
   STUDENT_CLASSES,
   SUBJECT_OPTIONS,
 } from '../data/seed';
@@ -40,11 +41,16 @@ import {
   buildTuitionShareUrl,
   formatCurrencyBDT,
   formatRemainingTime,
+  formatTime12h,
   getApprovalRemainingMs,
   getTuitionCode,
   isApprovalWindowExpired,
   isContactWindowExpired,
   normalizeBdPhone,
+  normalizeDurationOption,
+  parseTimeTo24h,
+  sortApplicationsForGuardian,
+  sortTuitionsForGuardian,
   toTelHref,
   toWhatsAppHref,
   validateTuitionPostInput,
@@ -55,6 +61,8 @@ import {
   formatCoordinates,
 } from '../utils/location';
 import { ShareLinkBar } from './ShareLinkBar';
+import { LocationPinPicker } from './LocationPinPicker';
+import { TuitionNotesPicker } from './TuitionNotesPicker';
 
 interface GuardianDashboardProps {
   lang: Language;
@@ -130,7 +138,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
   const [area, setArea] = useState(userLocation?.nearestArea ?? CHATTOGRAM_AREAS[0]);
   const [addressHint, setAddressHint] = useState('');
   const [daysPerWeek, setDaysPerWeek] = useState(3);
-  const [duration, setDuration] = useState('1.5 hours');
+  const [duration, setDuration] = useState<string>('1.5 Hours');
   const [preferredTime, setPreferredTime] = useState('');
   const [startDate, setStartDate] = useState('');
   const [salary, setSalary] = useState(7500);
@@ -186,7 +194,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
     setArea(userLocation?.nearestArea ?? CHATTOGRAM_AREAS[0]);
     setAddressHint('');
     setDaysPerWeek(3);
-    setDuration('1.5 hours');
+    setDuration('1.5 Hours');
     setPreferredTime('');
     setStartDate('');
     setSalary(7500);
@@ -212,8 +220,8 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
     setArea(post.area);
     setAddressHint(post.addressHint);
     setDaysPerWeek(post.daysPerWeek);
-    setDuration(post.duration);
-    setPreferredTime(post.preferredTime ?? '');
+    setDuration(normalizeDurationOption(post.duration));
+    setPreferredTime(parseTimeTo24h(post.preferredTime) || post.preferredTime || '');
     setStartDate(post.startDate ?? '');
     setSalary(post.salary);
     setSalaryNegotiable(Boolean(post.salaryNegotiable));
@@ -296,7 +304,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
       area,
       addressHint,
       daysPerWeek: Number(daysPerWeek),
-      duration,
+      duration: normalizeDurationOption(duration),
       salary: Number(salary),
       genderPreference,
       notes,
@@ -306,7 +314,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
       studentName,
       studentGender,
       studentSchool,
-      preferredTime,
+      preferredTime: formatTime12h(preferredTime),
       salaryNegotiable,
       startDate,
       numberOfStudents: Number(numberOfStudents),
@@ -369,10 +377,11 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
     }
   };
 
-  const filteredApplications =
-    appFilter === 'all' ? applications : applications.filter((a) => a.status === appFilter);
+  const orderedTuitions = sortTuitionsForGuardian(myTuitions);
 
-  const activeMapsUrl = buildGoogleMapsUrl(capturedLoc?.lat, capturedLoc?.lng);
+  const filteredApplications = sortApplicationsForGuardian(
+    appFilter === 'all' ? applications : applications.filter((a) => a.status === appFilter)
+  );
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
@@ -499,60 +508,15 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                 )}
               </div>
 
-              {/* GPS Location Record Box */}
-              <div className="glass-subtle rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5 text-xs min-w-0">
-                  <p className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                    <MapPin className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
-                    <span>{bn ? 'GPS লোকেশন রেকর্ড (গোপন থাকবে)' : 'GPS Location Record (Private)'}</span>
-                  </p>
-                  {capturedLoc ? (
-                    <p className="font-mono-nums text-[var(--text-secondary)] break-all">
-                      {capturedLoc.nearestArea ? `${capturedLoc.nearestArea} · ` : ''}
-                      {formatCoordinates(capturedLoc.lat, capturedLoc.lng)}
-                      {capturedLoc.accuracyMeters ? ` (±${capturedLoc.accuracyMeters}m)` : ''}
-                    </p>
-                  ) : (
-                    <p className="text-[var(--text-muted)]">
-                      {bn ? 'এখনো লোকেশন রেকর্ড করা হয়নি।' : 'Not captured yet.'}
-                    </p>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {activeMapsUrl && (
-                    <a
-                      href={activeMapsUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-glass-3d min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--text-primary)]"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                      <span>{bn ? 'ম্যাপ' : 'Map'}</span>
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    disabled={locating}
-                    onClick={handleCaptureGps}
-                    className="btn-glass-primary min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold disabled:opacity-60 cursor-pointer"
-                  >
-                    <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>
-                      {locating
-                        ? bn
-                          ? 'নেওয়া হচ্ছে...'
-                          : 'Detecting...'
-                        : capturedLoc
-                        ? bn
-                          ? 'আপডেট GPS'
-                          : 'Refresh GPS'
-                        : bn
-                        ? 'লোকেশন নিন'
-                        : 'Capture GPS'}
-                    </span>
-                  </button>
-                </div>
-              </div>
+              {/* Map Pin Location Picker */}
+              <LocationPinPicker
+                area={area}
+                value={capturedLoc}
+                onChange={setCapturedLoc}
+                onCaptureGps={handleCaptureGps}
+                locating={locating}
+                label="Pin Tuition Location on Map (Shown on Card Link)"
+              />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
@@ -602,14 +566,14 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
 
                 <div className="space-y-1.5">
                   <label htmlFor="g-student-school" className="text-sm font-medium text-[var(--text-primary)]">
-                    {bn ? 'স্কুল / কলেজ' : 'School / College'}
+                    {bn ? 'স্কুল / কলেজ (গোপন)' : 'School / College (Private)'}
                   </label>
                   <input
                     id="g-student-school"
                     type="text"
                     value={studentSchool}
                     onChange={(e) => setStudentSchool(e.target.value)}
-                    placeholder={bn ? 'যেমন: চট্টগ্রাম কলেজ' : 'e.g. Chattogram College'}
+                    placeholder={bn ? 'যেমন: চট্টগ্রাম কলেজ' : 'e.g. Collegiate School (never public)'}
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
                   />
                 </div>
@@ -695,14 +659,14 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
 
                 <div className="space-y-1.5">
                   <label htmlFor="g-hint" className="text-sm font-medium text-[var(--text-primary)]">
-                    {t.guardianDash.addressHint}
+                    {bn ? 'লোকেশন / পূর্ণ ঠিকানা' : 'Location / Full Address (Clickable on Map)'}
                   </label>
                   <input
                     id="g-hint"
                     type="text"
                     value={addressHint}
                     onChange={(e) => setAddressHint(e.target.value)}
-                    placeholder={bn ? 'বাসা, রোড বা এলাকার ঠিকানা' : 'House, road or area address'}
+                    placeholder={bn ? 'যেমন: South Nala Para, Near Sorif Masjid' : 'e.g. South Nala Para, Near Sorif Masjid'}
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
                   />
                 </div>
@@ -729,27 +693,50 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                   <label htmlFor="g-duration" className="text-sm font-medium text-[var(--text-primary)]">
                     {t.guardianDash.duration}
                   </label>
-                  <input
+                  <select
                     id="g-duration"
-                    type="text"
-                    value={duration}
+                    value={normalizeDurationOption(duration)}
                     onChange={(e) => setDuration(e.target.value)}
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
-                  />
+                  >
+                    {DURATION_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="space-y-1.5">
                   <label htmlFor="g-time" className="text-sm font-medium text-[var(--text-primary)]">
-                    {bn ? 'পছন্দের সময়' : 'Preferred Time'}
+                    {bn ? 'শুরুর সময়' : 'Start Time'}
                   </label>
                   <input
                     id="g-time"
-                    type="text"
-                    value={preferredTime}
+                    type="time"
+                    value={parseTimeTo24h(preferredTime)}
                     onChange={(e) => setPreferredTime(e.target.value)}
-                    placeholder={bn ? 'যেমন: সন্ধ্যা ৬:৩০–৮:০০' : 'e.g. Evening 6:30–8 PM'}
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
                   />
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {QUICK_START_TIMES.map((t24) => {
+                      const active = parseTimeTo24h(preferredTime) === t24;
+                      return (
+                        <button
+                          key={t24}
+                          type="button"
+                          onClick={() => setPreferredTime(t24)}
+                          className={`rounded-lg px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                            active
+                              ? 'btn-glass-primary'
+                              : 'glass-subtle text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {formatTime12h(t24)}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="space-y-1.5">
@@ -847,18 +834,7 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                 {errors.subjects && <p className="text-xs text-red-700">{errors.subjects}</p>}
               </div>
 
-              <div className="space-y-1.5">
-                <label htmlFor="g-notes" className="text-sm font-medium text-[var(--text-primary)]">
-                  {t.guardianDash.notes}
-                </label>
-                <textarea
-                  id="g-notes"
-                  rows={3}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
-                />
-              </div>
+              <TuitionNotesPicker value={notes} onChange={setNotes} />
 
               {errors.submit && <p className="text-xs text-red-700">{errors.submit}</p>}
 
@@ -905,118 +881,156 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                       : 'No tuition posts found for this mobile number.'}
                   </div>
                 ) : (
-                  myTuitions.map((job) => {
-                    const postAppsCount = applications.filter((a) => a.tuitionId === job.id).length;
-                    const jobMapsUrl = buildGoogleMapsUrl(job.locationLat, job.locationLng);
+                  <div className="grid grid-cols-1 gap-4">
+                    {orderedTuitions.map((job) => {
+                      const postAppsCount = applications.filter((a) => a.tuitionId === job.id).length;
+                      const jobMapsUrl = buildGoogleMapsUrl(job.locationLat, job.locationLng);
+                      const statusLabel =
+                        job.status === 'matched'
+                          ? 'Matched'
+                          : job.status === 'closed'
+                          ? 'Closed'
+                          : 'Open';
+                      const statusClass =
+                        job.status === 'closed'
+                          ? 'text-rose-700'
+                          : job.status === 'matched'
+                          ? 'text-amber-800'
+                          : 'text-[var(--accent)]';
 
-                    return (
-                      <article
-                        key={job.id}
-                        className="glass-panel list-card-perf rounded-2xl p-4 sm:p-5 space-y-3.5 min-w-0"
-                      >
-                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                          <div className="space-y-1 min-w-0">
-                            <p className="text-xs font-semibold text-[var(--accent)]">
-                              {job.status === 'matched'
-                                ? bn
-                                  ? 'Matched'
-                                  : 'Matched'
-                                : job.status === 'closed'
-                                ? bn
-                                  ? 'Closed'
-                                  : 'Closed'
-                                : bn
-                                ? 'Open'
-                                : 'Open'}
-                              {' · '}
+                      return (
+                        <article
+                          key={job.id}
+                          className="glass-panel list-card-perf rounded-2xl p-4 sm:p-5 space-y-3.5 min-w-0"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-glass)]/70">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-[var(--text-muted)]">
+                              <span className={`font-semibold ${statusClass}`}>{statusLabel}</span>
+                              <span aria-hidden="true">·</span>
                               <span className="font-mono-nums">#{getTuitionCode(job)}</span>
-                              {' · '}
-                              {postAppsCount} {bn ? 'টি আবেদন' : postAppsCount === 1 ? 'applicant' : 'applicants'}
-                            </p>
-                            <h3 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-                              {job.studentClass} · {job.curriculum}
-                            </h3>
-                            <p className="text-xs text-[var(--text-secondary)]">
-                              {job.area}
-                              {job.addressHint ? `, ${job.addressHint}` : ''} · {job.subjects.join(' · ')} ·{' '}
-                              {formatCurrencyBDT(job.salary, lang)}
-                              {job.salaryNegotiable ? (bn ? ' (আলোচনাসাপেক্ষ)' : ' (Neg.)') : ''}
-                            </p>
-                            <p className="text-xs text-[var(--text-muted)]">
-                              {job.daysPerWeek} {t.tuitionBoard.daysWeek} · {job.duration}
-                              {job.preferredTime ? ` · ${job.preferredTime}` : ''}
-                              {job.startDate ? ` · ${bn ? 'শুরু' : 'Start'}: ${job.startDate}` : ''}
-                            </p>
-                            {(job.studentName || job.studentSchool || job.fullAddress) && (
-                              <p className="text-xs text-[var(--text-muted)]">
-                                {[job.studentName, job.studentSchool, job.fullAddress]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </p>
-                            )}
-                            {jobMapsUrl && (
-                              <a
-                                href={jobMapsUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:underline pt-0.5"
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono-nums">
+                                {postAppsCount} {postAppsCount === 1 ? 'applicant' : 'applicants'}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => startEditPost(job)}
+                                className="btn-glass-3d min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
                               >
-                                <MapPin className="w-3 h-3" aria-hidden="true" />
-                                <span className="font-mono-nums">
-                                  {formatCoordinates(job.locationLat, job.locationLng)}
-                                </span>
-                                <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                              </a>
+                                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onUpdateTuitionStatus(
+                                    job.id,
+                                    job.guardianPhoneKey,
+                                    job.status === 'closed' ? 'open' : 'closed'
+                                  )
+                                }
+                                className="btn-glass-3d min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
+                              >
+                                {job.status === 'closed' ? 'Re-open' : 'Close'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeletePostSafe(job.id, job.guardianPhoneKey)}
+                                className="btn-glass-danger min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>{t.admin.delete}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-baseline justify-between gap-2">
+                              <h3 className="font-display text-lg font-semibold text-[var(--text-primary)] leading-snug">
+                                {job.studentClass} · {job.curriculum}
+                              </h3>
+                              <p className="font-mono-nums text-base font-semibold text-[var(--text-primary)]">
+                                {formatCurrencyBDT(job.salary, lang)}
+                                {job.salaryNegotiable && (
+                                  <span className="text-xs font-normal text-[var(--text-muted)] ml-1">
+                                    Neg.
+                                  </span>
+                                )}
+                              </p>
+                            </div>
+                            <p className="text-sm text-[var(--text-secondary)]">
+                              {job.subjects.join(' · ')}
+                            </p>
+                          </div>
+
+                          <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2 text-xs pt-1">
+                            <div className="min-w-0">
+                              <dt className="text-[var(--text-muted)]">Area</dt>
+                              <dd className="font-medium text-[var(--text-primary)] truncate">
+                                {job.area}
+                              </dd>
+                            </div>
+                            <div className="min-w-0">
+                              <dt className="text-[var(--text-muted)]">Schedule</dt>
+                              <dd className="font-medium text-[var(--text-primary)] truncate tabular-nums">
+                                {job.daysPerWeek} {t.tuitionBoard.daysWeek} · {job.duration}
+                              </dd>
+                            </div>
+                            {job.preferredTime && (
+                              <div className="min-w-0">
+                                <dt className="text-[var(--text-muted)]">Time</dt>
+                                <dd className="font-medium text-[var(--text-primary)] truncate">
+                                  {job.preferredTime}
+                                </dd>
+                              </div>
                             )}
-                          </div>
+                            {job.startDate && (
+                              <div className="min-w-0">
+                                <dt className="text-[var(--text-muted)]">Start</dt>
+                                <dd className="font-medium text-[var(--text-primary)] truncate">
+                                  {job.startDate}
+                                </dd>
+                              </div>
+                            )}
+                            {(job.studentName || job.studentSchool || job.fullAddress || job.addressHint) && (
+                              <div className="col-span-2 sm:col-span-4 min-w-0">
+                                <dt className="text-[var(--text-muted)]">Details</dt>
+                                <dd className="text-[var(--text-secondary)] break-words">
+                                  {[job.studentName, job.studentSchool, job.addressHint, job.fullAddress]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </dd>
+                              </div>
+                            )}
+                          </dl>
 
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => startEditPost(job)}
-                              className="btn-glass-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                          {jobMapsUrl && (
+                            <a
+                              href={jobMapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
                             >
-                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>{bn ? 'এডিট' : 'Edit'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void onUpdateTuitionStatus(
-                                  job.id,
-                                  job.guardianPhoneKey,
-                                  job.status === 'closed' ? 'open' : 'closed'
-                                )
-                              }
-                              className="btn-glass-3d min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
-                            >
-                              {job.status === 'closed'
-                                ? bn
-                                  ? 'পুনরায় চালু'
-                                  : 'Re-open'
-                                : bn
-                                ? 'বন্ধ করুন'
-                                : 'Close'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeletePostSafe(job.id, job.guardianPhoneKey)}
-                              className="btn-glass-danger min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>{t.admin.delete}</span>
-                            </button>
-                          </div>
-                        </div>
+                              <MapPin className="w-3 h-3" aria-hidden="true" />
+                              <span className="font-mono-nums">
+                                {formatCoordinates(job.locationLat, job.locationLng)}
+                              </span>
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            </a>
+                          )}
 
-                        <ShareLinkBar
-                          url={buildTuitionShareUrl(job.id, getTuitionCode(job))}
-                          lang={lang}
-                          compact
-                        />
-                      </article>
-                    );
-                  })
+                          <ShareLinkBar
+                            url={buildTuitionShareUrl(job.id, getTuitionCode(job))}
+                            lang={lang}
+                            compact
+                          />
+                        </article>
+                      );
+                    })}
+                  </div>
                 )}
               </section>
 

@@ -124,6 +124,8 @@
         "startDate": { "type": "string", "maxLength": 40 },
         "numberOfStudents": { "type": "number" },
         "locationNearestArea": { "type": "string", "maxLength": 80 },
+        "locationLat": { "type": "number" },
+        "locationLng": { "type": "number" },
         "contactWindowUntilMs": { "type": "number" },
         "contactConfirmed": { "type": "boolean" },
         "applicationCount": { "type": "number" },
@@ -371,6 +373,16 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "applicationId", "guardianPhoneKey", "expiresAtMs", "createdAt"]
+    },
+    "SiteSmsConfig": {
+      "title": "SiteSmsConfig",
+      "description": "Admin-managed SMS gateway ON/OFF switch stored at site_config/sms.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "updatedAt"]
     }
   },
   "firestore": {

@@ -14,8 +14,18 @@ import {
   TutorProfile,
   VerificationStatus,
 } from '../types';
-import { CMC_COURSES, CMC_YEARS } from '../data/seed';
-import { buildAutoTuitionTitle, normalizeBdPhone, validateTuitionPostInput } from '../utils/rules';
+import { CMC_COURSES, CMC_YEARS, DURATION_OPTIONS, QUICK_START_TIMES } from '../data/seed';
+import {
+  buildAutoTuitionTitle,
+  formatTime12h,
+  normalizeBdPhone,
+  normalizeDurationOption,
+  parseTimeTo24h,
+  validateTuitionPostInput,
+} from '../utils/rules';
+import { DetectedLocation, isValidCoords } from '../utils/location';
+import { LocationPinPicker } from './LocationPinPicker';
+import { TuitionNotesPicker } from './TuitionNotesPicker';
 
 interface EditTutorModalProps {
   lang: Language;
@@ -371,8 +381,10 @@ export const AdminEditTuitionModal: React.FC<EditTuitionModalProps> = ({
   const [addressHint, setAddressHint] = useState(tuition.addressHint ?? '');
   const [fullAddress, setFullAddress] = useState(tuition.fullAddress ?? '');
   const [daysPerWeek, setDaysPerWeek] = useState(tuition.daysPerWeek);
-  const [duration, setDuration] = useState(tuition.duration);
-  const [preferredTime, setPreferredTime] = useState(tuition.preferredTime ?? '');
+  const [duration, setDuration] = useState<string>(normalizeDurationOption(tuition.duration));
+  const [preferredTime, setPreferredTime] = useState(
+    parseTimeTo24h(tuition.preferredTime) || tuition.preferredTime || ''
+  );
   const [startDate, setStartDate] = useState(tuition.startDate ?? '');
   const [salary, setSalary] = useState(tuition.salary);
   const [salaryNegotiable, setSalaryNegotiable] = useState(Boolean(tuition.salaryNegotiable));
@@ -382,6 +394,21 @@ export const AdminEditTuitionModal: React.FC<EditTuitionModalProps> = ({
   const [status, setStatus] = useState<TuitionStatus>(tuition.status);
   const [subjects, setSubjects] = useState<string[]>(tuition.subjects ?? []);
   const [notes, setNotes] = useState(tuition.notes ?? '');
+  const [pinnedLoc, setPinnedLoc] = useState<DetectedLocation | null>(() => {
+    if (isValidCoords(tuition.locationLat, tuition.locationLng)) {
+      const ts = tuition.locationCapturedAtMs ?? Date.now();
+      return {
+        lat: tuition.locationLat as number,
+        lng: tuition.locationLng as number,
+        accuracyMeters: tuition.locationAccuracy ?? null,
+        nearestArea: tuition.locationNearestArea ?? tuition.area,
+        distanceKm: null,
+        capturedAtMs: ts,
+        capturedAtIso: new Date(ts).toISOString(),
+      };
+    }
+    return null;
+  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -423,7 +450,7 @@ export const AdminEditTuitionModal: React.FC<EditTuitionModalProps> = ({
           area,
           addressHint,
           daysPerWeek: Number(daysPerWeek),
-          duration,
+          duration: normalizeDurationOption(duration),
           salary: Number(salary),
           genderPreference,
           notes,
@@ -433,17 +460,17 @@ export const AdminEditTuitionModal: React.FC<EditTuitionModalProps> = ({
           studentName,
           studentGender,
           studentSchool,
-          preferredTime,
+          preferredTime: formatTime12h(preferredTime),
           salaryNegotiable,
           startDate,
           numberOfStudents: Number(numberOfStudents),
-          locationNearestArea: tuition.locationNearestArea ?? area,
-          ...(typeof tuition.locationLat === 'number' && typeof tuition.locationLng === 'number'
+          locationNearestArea: pinnedLoc?.nearestArea ?? tuition.locationNearestArea ?? area,
+          ...(pinnedLoc
             ? {
-                locationLat: tuition.locationLat,
-                locationLng: tuition.locationLng,
-                locationAccuracy: tuition.locationAccuracy,
-                locationCapturedAtMs: tuition.locationCapturedAtMs,
+                locationLat: pinnedLoc.lat,
+                locationLng: pinnedLoc.lng,
+                locationAccuracy: pinnedLoc.accuracyMeters ?? undefined,
+                locationCapturedAtMs: pinnedLoc.capturedAtMs,
               }
             : {}),
         },
@@ -648,12 +675,17 @@ export const AdminEditTuitionModal: React.FC<EditTuitionModalProps> = ({
             <label className="text-xs font-medium text-[var(--text-primary)]">
               {bn ? 'সময়কাল' : 'Duration'}
             </label>
-            <input
-              type="text"
-              value={duration}
+            <select
+              value={normalizeDurationOption(duration)}
               onChange={(e) => setDuration(e.target.value)}
               className="w-full min-h-[42px] px-3 py-2 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-            />
+            >
+              {DURATION_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="space-y-1">
             <label className="text-xs font-medium text-[var(--text-primary)]">
@@ -671,14 +703,33 @@ export const AdminEditTuitionModal: React.FC<EditTuitionModalProps> = ({
           </div>
           <div className="space-y-1">
             <label className="text-xs font-medium text-[var(--text-primary)]">
-              {bn ? 'পছন্দের সময়' : 'Preferred Time'}
+              {bn ? 'শুরুর সময়' : 'Start Time'}
             </label>
             <input
-              type="text"
-              value={preferredTime}
+              type="time"
+              value={parseTimeTo24h(preferredTime)}
               onChange={(e) => setPreferredTime(e.target.value)}
-              className="w-full min-h-[42px] px-3 py-2 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+              className="w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-mono-nums glass-subtle text-[var(--text-primary)]"
             />
+            <div className="flex flex-wrap gap-1 pt-0.5">
+              {QUICK_START_TIMES.map((t24) => {
+                const active = parseTimeTo24h(preferredTime) === t24;
+                return (
+                  <button
+                    key={t24}
+                    type="button"
+                    onClick={() => setPreferredTime(t24)}
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium cursor-pointer ${
+                      active
+                        ? 'btn-glass-primary'
+                        : 'glass-subtle text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {formatTime12h(t24)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <div className="space-y-1">
             <label className="text-xs font-medium text-[var(--text-primary)]">
@@ -693,18 +744,27 @@ export const AdminEditTuitionModal: React.FC<EditTuitionModalProps> = ({
           </div>
           <div className="space-y-1 sm:col-span-2">
             <label className="text-xs font-medium text-[var(--text-primary)]">
-              {bn ? 'ঠিকানা' : 'Address'}
+              {bn ? 'লোকেশন / ঠিকানা' : 'Location / Full Address (Public Map Link)'}
             </label>
             <input
               type="text"
               value={addressHint}
               onChange={(e) => setAddressHint(e.target.value)}
+              placeholder="e.g. South Nala Para, Near Sorif Masjid"
               className="w-full min-h-[42px] px-3 py-2 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <LocationPinPicker
+              area={area}
+              value={pinnedLoc}
+              onChange={setPinnedLoc}
+              label="Pin Location on Map"
             />
           </div>
           <div className="space-y-1 sm:col-span-2">
             <label className="text-xs font-medium text-[var(--text-primary)]">
-              {bn ? 'পূর্ণ ঠিকানা (গোপন)' : 'Full Address (Private)'}
+              {bn ? 'পূর্ণ ঠিকানা (গোপন)' : 'Internal Full Address (Private)'}
             </label>
             <input
               type="text"
@@ -733,17 +793,7 @@ export const AdminEditTuitionModal: React.FC<EditTuitionModalProps> = ({
           })}
         </div>
 
-        <div className="space-y-1">
-          <label className="text-xs font-medium text-[var(--text-primary)]">
-            {bn ? 'নোট' : 'Notes'}
-          </label>
-          <textarea
-            rows={2}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-          />
-        </div>
+        <TuitionNotesPicker value={notes} onChange={setNotes} />
 
         {error && <p className="text-xs text-red-700">{error}</p>}
 

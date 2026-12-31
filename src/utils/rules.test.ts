@@ -9,11 +9,14 @@ import {
   buildShortApplicationShareUrl,
   buildTuitionForwardText,
   buildTuitionShareUrl,
+  composeTuitionNotes,
   computeAutoVerificationState,
   computeCooldownState,
   detectMultiClick,
   detectTripleClick,
+  formatCurrencyBDT,
   formatRemainingTime,
+  formatTime12h,
   generateTuitionCode,
   getApprovalRemainingMs,
   getTuitionCode,
@@ -30,8 +33,14 @@ import {
   maskEmail,
   maskPhoneUntilAccepted,
   normalizeBdPhone,
+  normalizeDurationOption,
   normalizeEmail,
   parseDeepLinkParams,
+  parseTimeTo24h,
+  sortApplicationsForGuardian,
+  sortTuitionsForGuardian,
+  sortTuitionsForTimeline,
+  splitPresetAndCustomNotes,
   toTelHref,
   toWhatsAppHref,
   validateTuitionPostInput,
@@ -44,7 +53,12 @@ import {
   generateSalt,
   isValidPin,
 } from './cryptoAuth';
-import { findNearestChattogramArea } from './location';
+import {
+  buildOsmEmbedUrl,
+  buildTuitionMapsUrl,
+  findNearestChattogramArea,
+  parseGoogleMapsCoords,
+} from './location';
 
 test('allows tutors to apply to multiple tuitions without 24h cooldown', () => {
   const now = 1_000_000_000;
@@ -419,4 +433,100 @@ test('validates, normalizes, and masks recovery email addresses', () => {
   assert.equal(isValidEmail('a@b'), false);
   assert.equal(maskEmail('fahiim.shahriiar@gmail.com'), 'fa***r@gmail.com');
   assert.equal(maskEmail('ab@gmail.com'), 'a***@gmail.com');
+});
+
+test('sorts timeline tuitions with open posts before closed posts across all sort modes', () => {
+  const posts = [
+    { id: 'c1', tuitionCode: 'AAA11', status: 'closed' as const, acceptedTutorId: 't1', salary: 15000, daysPerWeek: 2, createdAtMs: 5000 },
+    { id: 'o1', tuitionCode: 'BBB22', status: 'open' as const, salary: 6000, daysPerWeek: 4, createdAtMs: 1000 },
+    { id: 'o2', tuitionCode: 'CCC33', status: 'open' as const, salary: 12000, daysPerWeek: 3, createdAtMs: 2000 },
+    { id: 'o3', tuitionCode: 'DDD44', status: 'open' as const, salary: 8000, daysPerWeek: 2, createdAtMs: 3000 },
+  ];
+
+  assert.deepEqual(
+    sortTuitionsForTimeline(posts, 'newest').map((p) => p.id),
+    ['o3', 'o2', 'o1', 'c1']
+  );
+  assert.deepEqual(
+    sortTuitionsForTimeline(posts, 'salary_desc').map((p) => p.id),
+    ['o2', 'o3', 'o1', 'c1']
+  );
+  assert.deepEqual(
+    sortTuitionsForTimeline(posts, 'salary_asc').map((p) => p.id),
+    ['o1', 'o3', 'o2', 'c1']
+  );
+  assert.deepEqual(
+    sortTuitionsForTimeline(posts, 'days_asc').map((p) => p.id),
+    ['o3', 'o2', 'o1', 'c1']
+  );
+});
+
+test('sorts guardian tuitions and applications neatly by status then newest first', () => {
+  const posts = [
+    { id: 'p-closed', status: 'closed' as const, createdAtMs: 9000 },
+    { id: 'p-open-old', status: 'open' as const, createdAtMs: 1000 },
+    { id: 'p-matched', status: 'matched' as const, createdAtMs: 5000 },
+    { id: 'p-open-new', status: 'open' as const, createdAtMs: 3000 },
+  ];
+  assert.deepEqual(
+    sortTuitionsForGuardian(posts).map((p) => p.id),
+    ['p-open-new', 'p-open-old', 'p-matched', 'p-closed']
+  );
+
+  const apps = [
+    { id: 'a-declined', status: 'declined' as const, createdAtMs: 9000 },
+    { id: 'a-accepted', status: 'accepted' as const, createdAtMs: 7000 },
+    { id: 'a-pending-old', status: 'pending' as const, createdAtMs: 2000 },
+    { id: 'a-pending-new', status: 'pending' as const, createdAtMs: 4000 },
+  ];
+  assert.deepEqual(
+    sortApplicationsForGuardian(apps).map((a) => a.id),
+    ['a-pending-new', 'a-pending-old', 'a-accepted', 'a-declined']
+  );
+});
+
+test('formats currency, durations, times, and preset notes consistently', () => {
+  assert.equal(formatCurrencyBDT(6000, 'en'), 'BDT 6,000/Month');
+  assert.equal(normalizeDurationOption('1'), '1 Hour');
+  assert.equal(normalizeDurationOption('1.2 hours'), '1.2 Hours');
+  assert.equal(normalizeDurationOption('1.5 hours'), '1.5 Hours');
+  assert.equal(normalizeDurationOption('2 hrs'), '2 Hours');
+  assert.equal(normalizeDurationOption('random'), '1.5 Hours');
+
+  assert.equal(formatTime12h('18:30'), '6:30 PM');
+  assert.equal(formatTime12h('00:15'), '12:15 AM');
+  assert.equal(formatTime12h('12:00'), '12:00 PM');
+  assert.equal(parseTimeTo24h('6:30 PM'), '18:30');
+  assert.equal(parseTimeTo24h('12:00 AM'), '00:00');
+  assert.equal(parseTimeTo24h('19:00'), '19:00');
+
+  const presets = ['Experienced tutor should apply', 'Monthly payment on time'];
+  const combined = composeTuitionNotes(['Experienced tutor should apply'], 'Call after 5 PM');
+  assert.equal(combined, 'Experienced tutor should apply · Call after 5 PM');
+  assert.deepEqual(splitPresetAndCustomNotes(combined, presets), {
+    selected: ['Experienced tutor should apply'],
+    custom: 'Call after 5 PM',
+  });
+});
+
+test('parses Google Maps coordinates and builds OSM embed & clickable tuition map URLs', () => {
+  assert.deepEqual(parseGoogleMapsCoords('22.3575, 91.8384'), { lat: 22.3575, lng: 91.8384 });
+  assert.deepEqual(
+    parseGoogleMapsCoords('https://www.google.com/maps/@22.357512,91.838411,17z'),
+    { lat: 22.357512, lng: 91.838411 }
+  );
+  assert.deepEqual(
+    parseGoogleMapsCoords('https://www.google.com/maps/search/?api=1&query=22.3622,91.8256'),
+    { lat: 22.3622, lng: 91.8256 }
+  );
+  assert.equal(parseGoogleMapsCoords('not a link'), null);
+  assert.match(buildOsmEmbedUrl(22.3575, 91.8384), /openstreetmap\.org\/export\/embed\.html/);
+  assert.equal(
+    buildTuitionMapsUrl({ lat: 22.3575, lng: 91.8384, address: 'South Nala Para', area: 'New Market' }),
+    'https://www.google.com/maps/search/?api=1&query=22.3575%2C91.8384'
+  );
+  assert.equal(
+    buildTuitionMapsUrl({ address: 'South Nala Para, Near Sorif Masjid', area: 'New Market' }),
+    'https://www.google.com/maps/search/?api=1&query=South%20Nala%20Para%2C%20Near%20Sorif%20Masjid%2C%20New%20Market%2C%20Chattogram'
+  );
 });

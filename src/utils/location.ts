@@ -149,6 +149,77 @@ export function formatCoordinates(lat?: number | null, lng?: number | null): str
   return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
 }
 
+export function isValidCoords(lat?: number | null, lng?: number | null): boolean {
+  return (
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180 &&
+    !(lat === 0 && lng === 0)
+  );
+}
+
+export function parseGoogleMapsCoords(raw: string): { lat: number; lng: number } | null {
+  const input = raw.trim();
+  if (!input) return null;
+
+  const patterns = [
+    /@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/,
+    /[?&](?:q|ll|query|center)=(-?\d+(?:\.\d+)?)(?:,|%2C)\s*(-?\d+(?:\.\d+)?)/i,
+    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+    /^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/,
+  ];
+
+  for (const re of patterns) {
+    const match = input.match(re);
+    if (!match) continue;
+    const lat = Number(match[1]);
+    const lng = Number(match[2]);
+    if (isValidCoords(lat, lng)) {
+      return {
+        lat: Math.round(lat * 1_000_000) / 1_000_000,
+        lng: Math.round(lng * 1_000_000) / 1_000_000,
+      };
+    }
+  }
+  return null;
+}
+
+export function buildOsmEmbedUrl(lat?: number | null, lng?: number | null): string {
+  if (!isValidCoords(lat, lng)) return '';
+  const safeLat = lat as number;
+  const safeLng = lng as number;
+  const dLat = 0.004;
+  const dLng = 0.006;
+  const bbox = [
+    (safeLng - dLng).toFixed(6),
+    (safeLat - dLat).toFixed(6),
+    (safeLng + dLng).toFixed(6),
+    (safeLat + dLat).toFixed(6),
+  ].join('%2C');
+  return `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${safeLat.toFixed(6)}%2C${safeLng.toFixed(6)}`;
+}
+
+export function buildTuitionMapsUrl(params: {
+  lat?: number | null;
+  lng?: number | null;
+  address?: string | null;
+  area?: string | null;
+}): string {
+  if (isValidCoords(params.lat, params.lng)) {
+    return buildGoogleMapsUrl(params.lat, params.lng);
+  }
+  const query = [params.address?.trim(), params.area?.trim(), 'Chattogram']
+    .filter(Boolean)
+    .join(', ');
+  if (!query) return '';
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
 export function requestBrowserLocationWithStatus(
   highAccuracy = false
 ): Promise<LocationRequestResult> {
