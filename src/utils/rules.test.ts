@@ -9,6 +9,7 @@ import {
   buildShortApplicationShareUrl,
   buildTuitionForwardText,
   buildTuitionShareUrl,
+  canTutorApplyWithDocs,
   composeTuitionNotes,
   computeAutoVerificationState,
   computeCooldownState,
@@ -33,6 +34,7 @@ import {
   maskEmail,
   maskPhoneUntilAccepted,
   normalizeBdPhone,
+  normalizeCourseLabel,
   normalizeDurationOption,
   normalizeEmail,
   parseDeepLinkParams,
@@ -529,4 +531,20 @@ test('parses Google Maps coordinates and builds OSM embed & clickable tuition ma
     buildTuitionMapsUrl({ address: 'South Nala Para, Near Sorif Masjid', area: 'New Market' }),
     'https://www.google.com/maps/search/?api=1&query=South%20Nala%20Para%2C%20Near%20Sorif%20Masjid%2C%20New%20Market%2C%20Chattogram'
   );
+});
+
+test('requires uploaded non-rejected verification documents before applying and normalizes BDS label', () => {
+  const docImg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD';
+  assert.equal(canTutorApplyWithDocs('', '', 'pending'), false);
+  assert.equal(canTutorApplyWithDocs('', '', 'approved'), false);
+  assert.equal(canTutorApplyWithDocs(docImg, '', 'pending'), true);
+  assert.equal(canTutorApplyWithDocs('', docImg, 'approved'), true);
+  assert.equal(canTutorApplyWithDocs(docImg, docImg, 'rejected'), false);
+
+  assert.equal(normalizeCourseLabel('BDS (Dental)'), 'BDS');
+  assert.equal(normalizeCourseLabel('BDS Dental'), 'BDS');
+  assert.equal(normalizeCourseLabel('BDS (ডেন্টাল)'), 'BDS');
+  assert.equal(normalizeCourseLabel('BDS'), 'BDS');
+  assert.equal(normalizeCourseLabel('MBBS'), 'MBBS');
+  assert.equal(normalizeCourseLabel(''), '');
 });

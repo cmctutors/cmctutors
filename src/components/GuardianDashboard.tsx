@@ -1121,6 +1121,11 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                               <p className="text-xs text-[var(--text-muted)]">
                                 Year: {app.tutorYear} · Session: {app.tutorBatch}
                               </p>
+                              {app.tutorExperience && (
+                                <p className="text-xs text-[var(--text-secondary)] pt-1 line-clamp-2 whitespace-pre-line">
+                                  {app.tutorExperience}
+                                </p>
+                              )}
                             </div>
                           </div>
 
@@ -1424,6 +1429,16 @@ export const GuardianDashboard: React.FC<GuardianDashboardProps> = ({
                     <span className="font-semibold text-[var(--text-primary)]">Session: </span>
                     <span className="text-[var(--text-secondary)]">{profileApp.tutorBatch}</span>
                   </p>
+                  {profileApp.tutorExperience && (
+                    <div className="pt-2 mt-2 border-t border-[var(--border-glass)] space-y-1">
+                      <p className="font-semibold text-[var(--text-primary)]">
+                        Experience &amp; Tutoring Methods
+                      </p>
+                      <p className="text-[var(--text-secondary)] whitespace-pre-line leading-relaxed">
+                        {profileApp.tutorExperience}
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 {profileApp.status === 'accepted' && profileApp.tutorPhoneShared ? (

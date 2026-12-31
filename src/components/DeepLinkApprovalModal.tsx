@@ -195,6 +195,17 @@ export const DeepLinkApprovalModal: React.FC<DeepLinkApprovalModalProps> = ({
               </div>
             </div>
 
+            {application.tutorExperience && (
+              <div className="glass-subtle rounded-2xl p-3.5 space-y-1 text-xs">
+                <p className="font-semibold text-[var(--text-primary)]">
+                  Experience &amp; Tutoring Methods
+                </p>
+                <p className="text-[var(--text-secondary)] whitespace-pre-line leading-relaxed">
+                  {application.tutorExperience}
+                </p>
+              </div>
+            )}
+
             {isAccepted && application.tutorPhoneShared ? (
               <div className="glass-panel rounded-2xl p-4 space-y-3">
                 <div>

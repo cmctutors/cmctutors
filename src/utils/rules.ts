@@ -250,6 +250,24 @@ export function hasVerificationDocument(
   return hasStudentId || hasNid;
 }
 
+export function canTutorApplyWithDocs(
+  studentIdImage: string | undefined | null,
+  nidImage: string | undefined | null,
+  verificationStatus?: VerificationStatus
+): boolean {
+  if (verificationStatus === 'rejected') return false;
+  return hasVerificationDocument(studentIdImage, nidImage);
+}
+
+export function normalizeCourseLabel(course: string | undefined | null): string {
+  const trimmed = (course ?? '').trim();
+  if (!trimmed) return '';
+  if (/^bds\s*\(?\s*(dental|ডেন্টাল)\s*\)?$/i.test(trimmed)) {
+    return 'BDS';
+  }
+  return trimmed;
+}
+
 export function computeAutoVerificationState(
   hasDocs: boolean,
   currentStatus: VerificationStatus = 'pending'

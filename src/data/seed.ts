@@ -48,7 +48,7 @@ export const CMC_YEARS = [
 
 export const CMC_COURSES = [
   { value: 'MBBS', bn: 'MBBS', en: 'MBBS' },
-  { value: 'BDS', bn: 'BDS (ডেন্টাল)', en: 'BDS (Dental)' },
+  { value: 'BDS', bn: 'BDS', en: 'BDS' },
 ];
 
 export const CMC_SESSIONS = [

@@ -81,6 +81,7 @@ import {
   uploadTutorVerificationDoc,
 } from './lib/firestoreService';
 import {
+  canTutorApplyWithDocs,
   computeCooldownState,
   getTuitionCode,
   isAuthorizedAdminEmail,
@@ -558,6 +559,14 @@ function MainApp() {
   }, [tutorApplications]);
 
   const hasCompleteTutorProfile = Boolean(tutorSession);
+  const canApplyWithDocs = Boolean(
+    tutorSession &&
+      canTutorApplyWithDocs(
+        ownTutorDoc?.studentIdImage,
+        ownTutorDoc?.nidImage,
+        ownTutorProfile?.verificationStatus
+      )
+  );
 
   const openAuthModal = (role: UserRole) => {
     setAuthError(null);
@@ -635,7 +644,7 @@ function MainApp() {
       sessionStorage.setItem('cmc_login_popup_seen', '1');
       setAuthModalOpen(false);
       setView('tuitions');
-      showToast('Registered! You can apply to tuitions right now.');
+      showToast('Registered! Upload your verification document in Profile to apply.');
     } catch (err) {
       setAuthError(formatAuthError(err));
     } finally {
@@ -1075,6 +1084,17 @@ function MainApp() {
     if (!activeTutor) {
       throw new Error('Could not load your tutor profile. Please try again.');
     }
+    const activeDoc =
+      ownTutorDoc ?? (await fetchTutorDocument(tutorSession.uid).catch(() => null));
+    if (
+      !canTutorApplyWithDocs(
+        activeDoc?.studentIdImage,
+        activeDoc?.nidImage,
+        activeTutor.verificationStatus
+      )
+    ) {
+      throw new Error('VERIFICATION_REQUIRED');
+    }
     const { id: appId, appCode } = await submitTuitionApplication({
       tuition,
       tutor: activeTutor,
@@ -1360,6 +1380,15 @@ function MainApp() {
             cooldown={cooldown}
             nowMs={nowMs}
             hasCompleteTutorProfile={hasCompleteTutorProfile}
+            canApplyWithDocs={canApplyWithDocs}
+            onGoToVerification={() => {
+              setView('tutor');
+              window.setTimeout(() => {
+                document
+                  .getElementById('id-verification')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 120);
+            }}
             isSignedIn={Boolean(tutorSession)}
             isGuardianSignedIn={Boolean(guardianSession && !tutorSession)}
             searchQuery={searchQuery}

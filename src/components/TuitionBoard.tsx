@@ -34,6 +34,8 @@ interface TuitionBoardProps {
   cooldown?: CooldownState;
   nowMs: number;
   hasCompleteTutorProfile: boolean;
+  canApplyWithDocs?: boolean;
+  onGoToVerification?: () => void;
   isSignedIn: boolean;
   isGuardianSignedIn?: boolean;
   searchQuery: string;
@@ -55,6 +57,8 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
   appliedTuitionIds,
   nowMs,
   hasCompleteTutorProfile,
+  canApplyWithDocs = true,
+  onGoToVerification,
   isSignedIn,
   isGuardianSignedIn = false,
   searchQuery,
@@ -177,6 +181,10 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
         setApplyError('This tuition is already closed.');
       } else if (raw === 'TUITION_FULL') {
         setApplyError('This tuition has already reached the maximum of 3 applicants.');
+      } else if (raw === 'VERIFICATION_REQUIRED') {
+        setApplyError(
+          'Please upload your Student ID Card or NID / Birth Certificate in your Profile before applying.'
+        );
       } else if (raw.startsWith('{') || raw.includes('permission-denied') || raw.includes('insufficient permissions')) {
         setApplyError('Could not submit application right now. Please sign in again or retry.');
       } else {
@@ -746,7 +754,7 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                 <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
                   {isGuardianSignedIn
                     ? 'You are currently signed in as a Guardian. Only CMC Tutor accounts can apply for tuitions. Switch to a Tutor account to apply.'
-                    : 'Sign in or create a tutor account to apply immediately. No ID verification required.'}
+                    : 'Sign in or create a tutor account, then upload your Student ID or NID / Birth Certificate in Profile to apply.'}
                 </p>
                 <button
                   type="button"
@@ -757,6 +765,31 @@ export const TuitionBoard: React.FC<TuitionBoardProps> = ({
                   className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-medium cursor-pointer"
                 >
                   {isGuardianSignedIn ? 'Switch to Tutor Sign In' : 'Sign In / Register'}
+                </button>
+              </div>
+            ) : !canApplyWithDocs ? (
+              <div className="space-y-4">
+                <div className="flex items-start gap-2.5 text-sm text-amber-950 bg-amber-500/12 border border-amber-500/30 rounded-2xl p-4 leading-relaxed">
+                  <ShieldCheck className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <p className="font-semibold">
+                      Verification Documents Required
+                    </p>
+                    <p className="text-xs text-amber-900">
+                      Upload your Student ID Card or NID / Birth Certificate in your Profile to unlock applying for tuitions.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedTuition(null);
+                    setDetailOnly(false);
+                    onGoToVerification?.();
+                  }}
+                  className="btn-glass-primary w-full min-h-[46px] py-3 rounded-2xl text-sm font-semibold cursor-pointer"
+                >
+                  Upload Verification Documents
                 </button>
               </div>
             ) : (

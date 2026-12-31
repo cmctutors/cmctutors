@@ -69,6 +69,7 @@ import {
   formatTime12h,
   getTuitionCode,
   normalizeBdPhone,
+  normalizeCourseLabel,
   normalizeDurationOption,
   parseTimeTo24h,
   toTelHref,
@@ -1340,7 +1341,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     {app.tuitionTitle}
                   </p>
                   <h2 className="font-display text-sm sm:text-base font-semibold text-[var(--text-primary)]">
-                    {app.tutorName} ({app.tutorYear} · {app.tutorBatch} · {app.tutorCourse}
+                    {app.tutorName} ({app.tutorYear} · {app.tutorBatch} · {normalizeCourseLabel(app.tutorCourse) || 'MBBS'}
                     {app.tutorGender ? ` · ${app.tutorGender}` : ''})
                   </h2>
                   <p className="text-xs text-[var(--text-secondary)] break-words">

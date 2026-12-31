@@ -62,6 +62,7 @@ import {
   isValidTuitionCode,
   maskEmail,
   normalizeBdPhone,
+  normalizeCourseLabel,
   normalizeEmail,
 } from '../utils/rules';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
@@ -508,7 +509,7 @@ export async function saveTutorProfileAndDocs(params: {
     name: params.name.trim().slice(0, 100),
     year: params.year.slice(0, 40),
     batch: params.batch.trim().slice(0, 30),
-    course: params.course.slice(0, 60),
+    course: (normalizeCourseLabel(params.course) || 'MBBS').slice(0, 60),
     subjects: params.subjects.slice(0, 12),
     experience: params.experience.trim().slice(0, 600),
     preferredAreas: params.preferredAreas.slice(0, 10),
@@ -1089,7 +1090,7 @@ export async function submitTuitionApplication(params: {
   const safeTutorName = (params.tutor.name ?? '').trim().slice(0, 100) || 'CMC Tutor';
   const safeTutorYear = (params.tutor.year ?? '').trim().slice(0, 40);
   const safeTutorBatch = (params.tutor.batch ?? '').trim().slice(0, 30);
-  const safeTutorCourse = (params.tutor.course ?? '').trim().slice(0, 60) || 'MBBS';
+  const safeTutorCourse = (normalizeCourseLabel(params.tutor.course) || 'MBBS').slice(0, 60);
   const safeTutorSubjects = Array.isArray(params.tutor.subjects)
     ? params.tutor.subjects.filter((s): s is string => typeof s === 'string').slice(0, 12)
     : [];
@@ -1616,7 +1617,7 @@ export async function updateTutorAdmin(
       name: patch.name.trim().slice(0, 100),
       year: patch.year.trim().slice(0, 40),
       batch: patch.batch.trim().slice(0, 30),
-      course: patch.course.trim().slice(0, 60),
+      course: (normalizeCourseLabel(patch.course) || 'MBBS').slice(0, 60),
       gender: patch.gender,
       subjects: patch.subjects.slice(0, 12),
       preferredAreas: patch.preferredAreas.slice(0, 10),

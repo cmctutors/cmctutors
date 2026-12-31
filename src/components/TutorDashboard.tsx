@@ -19,11 +19,13 @@ import {
 } from '../data/seed';
 import { compressImageFile, estimateDataUrlBytes, formatBytes } from '../utils/imageCompress';
 import {
+  canTutorApplyWithDocs,
   CooldownState,
   formatCurrencyBDT,
   formatRemainingTime,
   isContactWindowExpired,
   normalizeBdPhone,
+  normalizeCourseLabel,
   toTelHref,
   toWhatsAppHref,
   validateTutorProfileInput,
@@ -94,7 +96,9 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
   const [phone, setPhone] = useState(tutorDoc?.phone ?? '');
   const [year, setYear] = useState(tutorProfile?.year ?? CMC_YEARS[2].value);
   const [batch, setBatch] = useState(tutorProfile?.batch ?? '2023-24');
-  const [course, setCourse] = useState(tutorProfile?.course ?? CMC_COURSES[0].value);
+  const [course, setCourse] = useState(
+    normalizeCourseLabel(tutorProfile?.course) || CMC_COURSES[0].value
+  );
   const [gender, setGender] = useState<Gender>(tutorProfile?.gender ?? 'male');
   const [birthYear, setBirthYear] = useState<number>(tutorDoc?.birthYear ?? 2002);
   const [expectedSalary, setExpectedSalary] = useState<number>(tutorProfile?.expectedSalary ?? 8000);
@@ -103,7 +107,6 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
     tutorProfile?.preferredAreas ?? ['Panchlaish', 'Chawkbazar']
   );
   const [experience, setExperience] = useState(tutorProfile?.experience ?? '');
-  const [bio, setBio] = useState(tutorProfile?.bio ?? '');
   const [photoUrl, setPhotoUrl] = useState(tutorProfile?.photoUrl ?? '');
   const [studentIdImage, setStudentIdImage] = useState(tutorDoc?.studentIdImage ?? '');
   const [nidImage, setNidImage] = useState(tutorDoc?.nidImage ?? '');
@@ -122,13 +125,12 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
       setName(tutorProfile.name);
       setYear(tutorProfile.year);
       setBatch(tutorProfile.batch);
-      setCourse(tutorProfile.course);
+      setCourse(normalizeCourseLabel(tutorProfile.course) || CMC_COURSES[0].value);
       setGender(tutorProfile.gender);
       setExpectedSalary(tutorProfile.expectedSalary);
       setSubjects(tutorProfile.subjects);
       setPreferredAreas(tutorProfile.preferredAreas);
       setExperience(tutorProfile.experience);
-      setBio(tutorProfile.bio);
       setPhotoUrl(tutorProfile.photoUrl);
     } else if (tutorSession && !name) {
       setName(tutorSession.name);
@@ -259,13 +261,13 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
         phone: normalizeBdPhone(phone),
         year,
         batch,
-        course,
+        course: normalizeCourseLabel(course) || CMC_COURSES[0].value,
         subjects,
         experience,
         preferredAreas,
         expectedSalary: Number(expectedSalary),
         gender,
-        bio,
+        bio: tutorProfile?.bio ?? '',
         photoUrl,
         birthYear: Number(birthYear),
         studentIdImage,
@@ -620,43 +622,37 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="t-exp" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.tutorDash.experience}
+              <label htmlFor="t-exp" className="block text-sm font-medium text-[var(--text-primary)]">
+                <span>Experience &amp; Tutoring Methods</span>{' '}
+                <span className="text-xs font-normal text-[var(--text-muted)]">
+                  (Present it nicely — guardians will see this)
+                </span>
               </label>
               <textarea
                 id="t-exp"
-                rows={3}
+                rows={4}
                 value={experience}
                 onChange={(e) => setExperience(e.target.value)}
+                placeholder="e.g. 2 years teaching HSC Biology & Chemistry. Focus on concept clarity, board exam prep, and weekly quizzes."
                 className="w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
               />
               {errors.experience && (
                 <p className="text-xs text-red-700">{errors.experience}</p>
               )}
             </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="t-bio" className="text-sm font-medium text-[var(--text-primary)]">
-                {t.tutorDash.bio}
-              </label>
-              <textarea
-                id="t-bio"
-                rows={2}
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm glass-subtle text-[var(--text-primary)]"
-              />
-            </div>
           </div>
 
-          <div className="glass-panel rounded-3xl p-5 sm:p-8 space-y-5">
+          <div
+            id="id-verification"
+            className="glass-panel rounded-3xl p-5 sm:p-8 space-y-5 scroll-mt-24"
+          >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
                 <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-                  ID Verification
+                  {t.tutorDash.docsTitle}
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Upload Student ID Card or NID / Birth Certificate to auto-verify immediately.
+                  {t.tutorDash.docsSubtitle}
                 </p>
               </div>
               <span
@@ -665,7 +661,7 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                     ? 'bg-emerald-500/15 text-emerald-800'
                     : tutorProfile?.verificationStatus === 'rejected'
                     ? 'bg-red-500/15 text-red-800'
-                    : 'glass-subtle text-[var(--text-secondary)]'
+                    : 'bg-amber-500/15 text-amber-900'
                 }`}
               >
                 <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
@@ -674,10 +670,26 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                     ? 'Verified'
                     : tutorProfile?.verificationStatus === 'rejected'
                     ? 'Rejected'
-                    : 'Not Verified'}
+                    : 'Required to Apply'}
                 </span>
               </span>
             </div>
+
+            {!canTutorApplyWithDocs(
+              studentIdImage,
+              nidImage,
+              tutorProfile?.verificationStatus
+            ) && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-4 py-3 text-xs font-medium text-amber-950">
+                {tutorProfile?.verificationStatus === 'rejected'
+                  ? bn
+                    ? 'আপনার ডকুমেন্ট বাতিল হয়েছে। আবেদন করতে অ্যাডমিনের সাথে যোগাযোগ করুন।'
+                    : 'Your verification was rejected. Please contact admin to re-enable applying.'
+                  : bn
+                    ? 'টিউশনে আবেদন করতে নিচে Student ID অথবা NID / Birth Certificate আপলোড করুন।'
+                    : 'Upload your Student ID Card or NID / Birth Certificate below to unlock applying for tuitions.'}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               <div className="glass-subtle rounded-2xl p-4 space-y-3">

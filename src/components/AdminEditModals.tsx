@@ -19,6 +19,7 @@ import {
   buildAutoTuitionTitle,
   formatTime12h,
   normalizeBdPhone,
+  normalizeCourseLabel,
   normalizeDurationOption,
   parseTimeTo24h,
   validateTuitionPostInput,
@@ -61,7 +62,7 @@ export const AdminEditTutorModal: React.FC<EditTutorModalProps> = ({
   const [name, setName] = useState(tutor.name);
   const [year, setYear] = useState(tutor.year);
   const [batch, setBatch] = useState(tutor.batch);
-  const [course, setCourse] = useState(tutor.course);
+  const [course, setCourse] = useState(normalizeCourseLabel(tutor.course) || 'MBBS');
   const [gender, setGender] = useState<Gender>(tutor.gender);
   const [expectedSalary, setExpectedSalary] = useState(tutor.expectedSalary || 0);
   const [verificationStatus, setVerificationStatus] = useState<VerificationStatus>(
@@ -70,7 +71,7 @@ export const AdminEditTutorModal: React.FC<EditTutorModalProps> = ({
   const [subjects, setSubjects] = useState<string[]>(tutor.subjects ?? []);
   const [preferredAreas, setPreferredAreas] = useState<string[]>(tutor.preferredAreas ?? []);
   const [experience, setExperience] = useState(tutor.experience ?? '');
-  const [bio, setBio] = useState(tutor.bio ?? '');
+  const bio = tutor.bio ?? '';
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -299,24 +300,12 @@ export const AdminEditTutorModal: React.FC<EditTutorModalProps> = ({
 
         <div className="space-y-1">
           <label className="text-xs font-medium text-[var(--text-primary)]">
-            {bn ? 'অভিজ্ঞতা' : 'Experience'}
+            {bn ? 'অভিজ্ঞতা ও পড়ানোর পদ্ধতি' : 'Experience & Tutoring Methods'}
           </label>
           <textarea
-            rows={2}
+            rows={3}
             value={experience}
             onChange={(e) => setExperience(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
-          />
-        </div>
-
-        <div className="space-y-1">
-          <label className="text-xs font-medium text-[var(--text-primary)]">
-            {bn ? 'সংক্ষিপ্ত পরিচয়' : 'Bio'}
-          </label>
-          <textarea
-            rows={2}
-            value={bio}
-            onChange={(e) => setBio(e.target.value)}
             className="w-full px-3 py-2 rounded-xl text-sm glass-subtle text-[var(--text-primary)]"
           />
         </div>
