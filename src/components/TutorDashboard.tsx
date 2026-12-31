@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, MapPin, MessageCircle, Phone, PhoneCall, ShieldCheck, Upload, User } from 'lucide-react';
+import { Clock, Crop, MapPin, MessageCircle, Phone, PhoneCall, ShieldCheck, Trash2, Upload, User } from 'lucide-react';
 import {
   Gender,
   Language,
@@ -29,6 +29,7 @@ import {
   validateTutorProfileInput,
 } from '../utils/rules';
 import { buildGoogleMapsUrl, DetectedLocation } from '../utils/location';
+import { ImageCropModal } from './ImageCropModal';
 
 interface TutorDashboardProps {
   lang: Language;
@@ -108,6 +109,10 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
   const [nidImage, setNidImage] = useState(tutorDoc?.nidImage ?? '');
 
   const [compressingKey, setCompressingKey] = useState<string | null>(null);
+  const [cropOpen, setCropOpen] = useState(false);
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const [cropSrc, setCropSrc] = useState<string | null>(null);
+  const [avatarNote, setAvatarNote] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
@@ -143,37 +148,69 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
     setter(list.includes(item) ? list.filter((x) => x !== item) : list.length < max ? [...list, item] : list);
   };
 
+  const handleAvatarSelect = (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrors((prev) => ({
+        ...prev,
+        avatar: bn ? 'শুধুমাত্র ছবি ফাইল আপলোড করুন।' : 'Only image files are supported.',
+      }));
+      return;
+    }
+    setErrors((prev) => ({ ...prev, avatar: '' }));
+    setAvatarNote(null);
+    setCropSrc(null);
+    setCropFile(file);
+    setCropOpen(true);
+  };
+
+  const handleCloseCropper = () => {
+    setCropOpen(false);
+    setCropFile(null);
+    setCropSrc(null);
+  };
+
+  const handleApplyAvatarCrop = (
+    croppedDataUrl: string,
+    meta: { width: number; height: number; sizeBytes: number }
+  ) => {
+    setPhotoUrl(croppedDataUrl);
+    setErrors((prev) => ({ ...prev, avatar: '' }));
+    setAvatarNote(
+      bn
+        ? `1:1 ছবি প্রস্তুত (${meta.width}×${meta.height}, ${formatBytes(meta.sizeBytes)}) — সেভ বাটনে ক্লিক করুন।`
+        : `1:1 photo ready (${meta.width}×${meta.height}, ${formatBytes(meta.sizeBytes)}) — click Save to apply.`
+    );
+    handleCloseCropper();
+  };
+
   const handleImageUpload = async (
     file: File | undefined,
-    kind: 'avatar' | 'studentId' | 'nid'
+    kind: 'studentId' | 'nid'
   ) => {
     if (!file) return;
     setCompressingKey(kind);
     setErrors((prev) => ({ ...prev, [kind]: '' }));
     try {
       const result = await compressImageFile(file, {
-        maxWidth: kind === 'avatar' ? 420 : 960,
-        maxHeight: kind === 'avatar' ? 420 : 720,
-        targetMaxBytes: kind === 'avatar' ? 90_000 : 180_000,
+        maxWidth: 960,
+        maxHeight: 720,
+        targetMaxBytes: 180_000,
       });
-      if (kind === 'avatar') {
-        setPhotoUrl(result.dataUrl);
-      } else {
-        if (kind === 'studentId') setStudentIdImage(result.dataUrl);
-        if (kind === 'nid') setNidImage(result.dataUrl);
-        if (tutorSession) {
-          await onUploadVerificationDoc(
-            kind,
-            result.dataUrl,
-            phone,
-            Number(birthYear)
-          );
-          setSavedMsg(
-            tutorProfile?.verificationStatus === 'rejected'
-              ? 'Document uploaded.'
-              : 'Uploaded & auto-verified!'
-          );
-        }
+      if (kind === 'studentId') setStudentIdImage(result.dataUrl);
+      if (kind === 'nid') setNidImage(result.dataUrl);
+      if (tutorSession) {
+        await onUploadVerificationDoc(
+          kind,
+          result.dataUrl,
+          phone,
+          Number(birthYear)
+        );
+        setSavedMsg(
+          tutorProfile?.verificationStatus === 'rejected'
+            ? 'Document uploaded.'
+            : 'Uploaded & auto-verified!'
+        );
       }
     } catch (err) {
       setErrors((prev) => ({
@@ -329,20 +366,62 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
                   <User className="w-8 h-8" aria-hidden="true" />
                 </div>
               )}
-              <div className="space-y-1.5">
-                <label className="btn-glass-3d min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{compressingKey === 'avatar' ? '...' : t.tutorDash.uploadAvatar}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="sr-only"
-                    onChange={(e) => handleImageUpload(e.target.files?.[0], 'avatar')}
-                  />
-                </label>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="btn-glass-3d min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{t.tutorDash.uploadAvatar}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const selected = e.target.files?.[0];
+                        e.target.value = '';
+                        handleAvatarSelect(selected);
+                      }}
+                    />
+                  </label>
+
+                  {photoUrl && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setErrors((prev) => ({ ...prev, avatar: '' }));
+                          setCropFile(null);
+                          setCropSrc(photoUrl);
+                          setCropOpen(true);
+                        }}
+                        className="btn-glass-3d min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <Crop className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{bn ? '1:1 ক্রপ' : 'Crop 1:1'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhotoUrl('');
+                          setAvatarNote(null);
+                        }}
+                        aria-label={bn ? 'ছবি মুছুন' : 'Remove photo'}
+                        className="btn-glass-3d min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-red-700 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+                </div>
+
                 <p className="text-xs text-[var(--text-muted)]">
-                  Optional — shown to guardians when you apply.
+                  {bn
+                    ? 'আপলোডের পর 1:1 বর্গাকারে রিসাইজ ও ক্রপ করতে পারবেন।'
+                    : 'Auto 1:1 square crop & resize before saving.'}
                 </p>
+                {avatarNote && (
+                  <p className="text-xs font-medium text-[var(--accent)]">{avatarNote}</p>
+                )}
+                {errors.avatar && <p className="text-xs text-red-700">{errors.avatar}</p>}
               </div>
             </div>
           </div>
@@ -935,6 +1014,15 @@ export const TutorDashboard: React.FC<TutorDashboardProps> = ({
           )}
         </div>
       )}
+
+      <ImageCropModal
+        open={cropOpen}
+        file={cropFile}
+        imageSrc={cropSrc}
+        lang={lang}
+        onCancel={handleCloseCropper}
+        onApply={handleApplyAvatarCrop}
+      />
     </div>
   );
 };
